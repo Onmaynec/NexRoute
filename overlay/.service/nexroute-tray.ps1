@@ -30,11 +30,10 @@ $open.add_Click({ Start-Process -FilePath (Join-Path $script:NrRoot 'nexroute.ba
 $toggle.add_Click({
     try {
         if (Test-NrServiceRunning -Name zapret) {
-            Stop-Service zapret -Force -ErrorAction SilentlyContinue
-            Get-Process winws -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Invoke-NrOwnedServiceAction073 -Root $script:NrRoot -Action Stop
             $notify.ShowBalloonTip(3000,'NexRoute','Service disabled',[Windows.Forms.ToolTipIcon]::Info)
         } else {
-            Start-Service zapret -ErrorAction Stop
+            Invoke-NrOwnedServiceAction073 -Root $script:NrRoot -Action Start
             $notify.ShowBalloonTip(3000,'NexRoute','Service enabled',[Windows.Forms.ToolTipIcon]::Info)
         }
     } catch { $notify.ShowBalloonTip(4000,'NexRoute',$_.Exception.Message,[Windows.Forms.ToolTipIcon]::Error) }

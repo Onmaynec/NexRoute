@@ -3,11 +3,15 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows)](COMPATIBILITY.md)
 [![Flowseal baseline](https://img.shields.io/badge/Flowseal-1.10.3-6f42c1)](UPSTREAM.md)
-[![Version](https://img.shields.io/badge/version-0.7.2-24e1d6)](../.service/version.txt)
+[![Version](https://img.shields.io/badge/version-0.7.3-24e1d6)](../.service/version.txt)
 
 NexRoute is a local Windows route-control toolkit for DPI desynchronization strategies. It manages `winws` and WinDivert, service-specific filter scopes, release verification, and rollback on Windows 10 and Windows 11 x64.
 
 > NexRoute is not a VPN, proxy, or anonymity service. It does not change the public IP address.
+
+## Version 0.7.3 — Runtime safety and stability
+
+Scoped runtime control, explicit rollback/launch failure states and isolated corrupt worker records. Before updating from 0.7.2, stop its old runtime and other winws installations; the old updater does not yet have the new safeguards. See [runtime safety](RUNTIME_SAFETY_073.md).
 
 ## Version 0.7.2 — Service Matrix and worker management
 
@@ -47,17 +51,17 @@ Existing runtime and release-verification capabilities are retained:
 - portable GitHub artifact-attestation verification without a preinstalled GitHub CLI;
 - detached update transactions and migration fixtures from 0.4.1 and 0.5.0.
 
-See [RELEASE_0.7.2_ACCEPTANCE.md](RELEASE_0.7.2_ACCEPTANCE.md).
+See [RELEASE_0.7.3_ACCEPTANCE.md](RELEASE_0.7.3_ACCEPTANCE.md).
 
 ## Release assets and verification
 
-A complete 0.7.2 release contains four related assets:
+A complete 0.7.3 release contains four related assets:
 
 ```text
-NexRoute-0.7.2-win-x64.zip
-NexRoute-0.7.2-win-x64.zip.sha256
-NexRoute-0.7.2-validation.json
-NexRoute-0.7.2-validation.md
+NexRoute-0.7.3-win-x64.zip
+NexRoute-0.7.3-win-x64.zip.sha256
+NexRoute-0.7.3-validation.json
+NexRoute-0.7.3-validation.md
 ```
 
 All four subjects are covered by one GitHub artifact attestation. The portable verifier checks immutable release URLs, the package checksum, and every attested subject before installing the validation report and matching local verification receipt.
@@ -65,10 +69,10 @@ All four subjects are covered by one GitHub artifact attestation. The portable v
 Manual verification:
 
 ```powershell
-gh attestation verify .\NexRoute-0.7.2-win-x64.zip --repo Onmaynec/NexRoute
-gh attestation verify .\NexRoute-0.7.2-win-x64.zip.sha256 --repo Onmaynec/NexRoute
-gh attestation verify .\NexRoute-0.7.2-validation.json --repo Onmaynec/NexRoute
-gh attestation verify .\NexRoute-0.7.2-validation.md --repo Onmaynec/NexRoute
+gh attestation verify .\NexRoute-0.7.3-win-x64.zip --repo Onmaynec/NexRoute
+gh attestation verify .\NexRoute-0.7.3-win-x64.zip.sha256 --repo Onmaynec/NexRoute
+gh attestation verify .\NexRoute-0.7.3-validation.json --repo Onmaynec/NexRoute
+gh attestation verify .\NexRoute-0.7.3-validation.md --repo Onmaynec/NexRoute
 ```
 
 The Validation Viewer does not automatically trust imported JSON. A document remains `attestation-not-verified` until a digest-matched local receipt exists. Wrong product/version documents, duplicate check IDs, unknown statuses, and inconsistent overall status are rejected.

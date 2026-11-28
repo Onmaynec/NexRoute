@@ -78,7 +78,7 @@ try {
     Copy-NexRoutePackageFile -Source (Join-Path $repositoryRoot 'overlay/nexroute-tray-install.cmd') -Destination (Join-Path $packageRoot 'nexroute-tray-install.cmd')
     Copy-NexRoutePackageFile -Source (Join-Path $repositoryRoot 'overlay/nexroute-validation.cmd') -Destination (Join-Path $packageRoot 'nexroute-validation.cmd')
 
-    foreach ($name in @('nexroute-console.ps1','nexroute-monitor.ps1','nexroute-tray.ps1','nexroute-updater.ps1','nexroute-updater-entry.ps1','nexroute-worker-host.ps1')) {
+    foreach ($name in @('nexroute-console.ps1','nexroute-monitor.ps1','nexroute-tray.ps1','nexroute-updater.ps1','nexroute-updater-entry.ps1','nexroute-runtime-action.ps1','nexroute-worker-host.ps1')) {
         Copy-NexRoutePackageFile -Source (Join-Path $repositoryRoot ('overlay/.service/' + $name)) -Destination (Join-Path $serviceDirectory $name)
     }
     Copy-NexRoutePackageFile -Source (Join-Path $repositoryRoot 'overlay/.service/portable-tools.json') -Destination (Join-Path $serviceDirectory 'portable-tools.json')
@@ -120,9 +120,9 @@ try {
     $required=@(
         'service.bat','nexroute.bat','nexroute-update.cmd','nexroute-tray.cmd','nexroute-tray-install.cmd','nexroute-validation.cmd',
         '.service/legacy-service.bat','.service/nexroute-console.ps1','.service/nexroute-monitor.ps1','.service/nexroute-tray.ps1',
-        '.service/nexroute-updater.ps1','.service/nexroute-updater-entry.ps1','.service/nexroute-worker-host.ps1','.service/portable-tools.json',
+        '.service/nexroute-updater.ps1','.service/nexroute-updater-entry.ps1','.service/nexroute-runtime-action.ps1','.service/nexroute-worker-host.ps1','.service/portable-tools.json',
         '.service/native/NexRoute.Tray.exe','.service/native/NexRoute.Notifier.exe','.service/native/NexRoute.Dashboard.exe','.service/native/NexRoute.Validation.exe',
-        '.service/next/nexroute-common.ps1','.service/next/nexroute-strategies.ps1',
+        '.service/next/nexroute-common.ps1','.service/next/nexroute-strategies.ps1','.service/next/nexroute-runtime-safety.ps1',
         '.service/next/nexroute-network.ps1','.service/next/nexroute-diagnostics.ps1','.service/next/nexroute-management.ps1',
         '.service/next/nexroute-update.ps1','.service/next/nexroute-workers.ps1','.service/next/nexroute-worker-scopes-072.ps1','.service/next/nexroute-worker-plans.ps1',
         '.service/next/nexroute-runtime-extensions.ps1','.service/next/nexroute-portable-verifier.ps1','.service/next/nexroute-attestation-v2.ps1',

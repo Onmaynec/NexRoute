@@ -121,9 +121,9 @@ function Get-NrWorkerRuntimeReport072 {
     foreach($state in @(Get-NrWorkerStates -Root $Root)) {
         $identity=if([string]$state.status -eq 'stopped') {
             [pscustomobject]@{status='not-running';reason='stopped'}
-        } else { Get-NrWorkerProcessIdentity -State $state }
+        } elseif ($state.status -eq 'state-invalid') { [pscustomobject]@{status='unverified';reason='invalid-state'} } else { Get-NrWorkerProcessIdentity -State $state }
         $code=[string](Get-NrWorkerStateValue072 $state 'lastErrorCode' '')
-        if ($code -notin @('','NR-WORKER-IDENTITY','NR-WORKER-EXITED','NR-WORKER-PROBE','NR-WORKER-RESTART','NR-WORKER-NO-FALLBACK')) { $code='NR-WORKER-OTHER' }
+        if ($code -notin @('','NR-WORKER-IDENTITY','NR-WORKER-EXITED','NR-WORKER-PROBE','NR-WORKER-RESTART','NR-WORKER-NO-FALLBACK','NR-WORKER-STATE')) { $code='NR-WORKER-OTHER' }
         $workers.Add([pscustomobject]@{
             serviceId=[string]$state.serviceId
             strategy=[string]$state.strategy

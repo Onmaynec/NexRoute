@@ -238,23 +238,13 @@ namespace NexRoute.Tray
         {
             try
             {
-                string command;
-                if (string.Equals(action, "Restart", StringComparison.OrdinalIgnoreCase))
-                {
-                    command = "$ErrorActionPreference='Stop'; Stop-Service -Name 'zapret' -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; Start-Service -Name 'zapret'";
-                }
-                else if (string.Equals(action, "Stop", StringComparison.OrdinalIgnoreCase))
-                {
-                    command = "$ErrorActionPreference='Stop'; Stop-Service -Name 'zapret' -Force; Get-Process -Name 'winws' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue";
-                }
-                else
-                {
-                    command = "$ErrorActionPreference='Stop'; Start-Service -Name 'zapret'";
-                }
-
+                if (action != "Start" && action != "Stop" && action != "Restart")
+                    throw new ArgumentException("Unknown runtime action.");
+                string script = Path.Combine(root, ".service", "nexroute-runtime-action.ps1");
+                if (!File.Exists(script)) throw new FileNotFoundException("Runtime action entrypoint is missing.", script);
                 var start = new ProcessStartInfo();
                 start.FileName = "powershell.exe";
-                start.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + command.Replace("\"", "\\\"") + "\"";
+                start.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\" -Action " + action;
                 start.UseShellExecute = true;
                 start.Verb = "runas";
                 start.WorkingDirectory = root;

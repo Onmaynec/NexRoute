@@ -23,7 +23,7 @@ function Write-NrUpdateHandoffRecord {
         [Parameter(Mandatory)][string]$Root,
         [Parameter(Mandatory)][string]$FromVersion,
         [Parameter(Mandatory)][string]$ToVersion,
-        [Parameter(Mandatory)][ValidateSet('verifying','committed','rolled-back')][string]$Status,
+        [Parameter(Mandatory)][ValidateSet('verifying','committed','rolled-back','rollback-failed','launch-failed')][string]$Status,
         [object]$HealthPolicy,
         [object]$ControlNodeSmoke,
         [string]$Message
@@ -116,8 +116,15 @@ function Complete-NrUpdateTransaction {
     $verificationMessage='Post-update verification is running.'
     Write-NrUpdateHandoffRecord -Root $Root -FromVersion $FromVersion -ToVersion $ToVersion -Status verifying -HealthPolicy $policy -ControlNodeSmoke $smoke -Message $verificationMessage | Out-Null
 
-    if (-not [bool]$policy.passed -or -not [bool]$smoke.passed) {
-        $reason=if (-not [bool]$policy.passed) {
+    $launchError=$null
+    if ([bool]$policy.passed -and [bool]$smoke.passed -and $Launch) {
+        try { & $Launch $Root $ToVersion 'committed' | Out-Null }
+        catch { $launchError=$_.Exception.Message }
+    }
+    if (-not [bool]$policy.passed -or -not [bool]$smoke.passed -or $launchError) {
+        $reason=if ($launchError) {
+            'Updated control node launch failed: '+$launchError
+        } elseif (-not [bool]$policy.passed) {
             'Post-update network health policy failed.'
         } else {
             'Updated control node failed its smoke test.'
@@ -125,14 +132,27 @@ function Complete-NrUpdateTransaction {
         $rollbackResult=$null
         try {
             $rollbackResult=& $Rollback $Root $FromVersion $ToVersion
+            if (-not $rollbackResult -or -not $rollbackResult.PSObject.Properties['Status'] -or $rollbackResult.Status -ne 'rolled-back') {
+                throw 'Rollback did not return a successful restoration result.'
+            }
+            $versionProperty=$rollbackResult.PSObject.Properties['CurrentVersion']
+            if (-not $versionProperty) { $versionProperty=$rollbackResult.PSObject.Properties['Version'] }
+            if (-not $versionProperty -or [string]$versionProperty.Value -ne $FromVersion) { throw 'Rollback restored an unexpected version.' }
         } catch {
             $failureMessage=$reason+' Automatic rollback also failed: '+$_.Exception.Message
-            Write-NrUpdateHandoffRecord -Root $Root -FromVersion $FromVersion -ToVersion $ToVersion -Status rolled-back -HealthPolicy $policy -ControlNodeSmoke $smoke -Message $failureMessage | Out-Null
+            Write-NrUpdateHandoffRecord -Root $Root -FromVersion $FromVersion -ToVersion $ToVersion -Status rollback-failed -HealthPolicy $policy -ControlNodeSmoke $smoke -Message $failureMessage | Out-Null
             throw $failureMessage
         }
         $message=$reason+' The previous NexRoute version was restored.'
         Write-NrUpdateHandoffRecord -Root $Root -FromVersion $FromVersion -ToVersion $ToVersion -Status rolled-back -HealthPolicy $policy -ControlNodeSmoke $smoke -Message $message | Out-Null
-        if ($Launch) { & $Launch $Root $FromVersion 'rolled-back' | Out-Null }
+        if ($Launch) {
+            try { & $Launch $Root $FromVersion 'rolled-back' | Out-Null }
+            catch {
+                $failureMessage='Previous package restored, but its launcher failed: '+$_.Exception.Message
+                Write-NrUpdateHandoffRecord -Root $Root -FromVersion $FromVersion -ToVersion $ToVersion -Status launch-failed -HealthPolicy $policy -ControlNodeSmoke $smoke -Message $failureMessage | Out-Null
+                throw $failureMessage
+            }
+        }
         return [pscustomobject]@{
             status='rolled-back'
             committed=$false
@@ -147,7 +167,6 @@ function Complete-NrUpdateTransaction {
 
     $message='Update verification passed and the new version was committed.'
     Write-NrUpdateHandoffRecord -Root $Root -FromVersion $FromVersion -ToVersion $ToVersion -Status committed -HealthPolicy $policy -ControlNodeSmoke $smoke -Message $message | Out-Null
-    if ($Launch) { & $Launch $Root $ToVersion 'committed' | Out-Null }
     return [pscustomobject]@{
         status='committed'
         committed=$true

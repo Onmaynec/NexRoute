@@ -31,6 +31,9 @@ $releaseApi = "https://api.github.com/repos/$repository/releases/latest"
 $workingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('nexroute-update-{0}' -f [guid]::NewGuid().ToString('N'))
 $mutex = $null
 $mutexAcquired = $false
+. (Join-Path $PSScriptRoot 'next/nexroute-runtime-safety.ps1')
+. (Join-Path $PSScriptRoot 'next/nexroute-workers.ps1')
+$script:NrRuntimeBefore073=$null
 
 function Get-NexRoutePropertyValue {
     param($InputObject, [Parameter(Mandatory)][string]$Name)
@@ -402,33 +405,30 @@ function Restore-NexRoutePreservedState {
 }
 
 function Stop-NexRouteRuntime {
-    $wasRunning = $false
-    if ($env:OS -eq 'Windows_NT') {
-        try {
-            $service = Get-Service -Name 'zapret' -ErrorAction Stop
-            $wasRunning = $service.Status -eq 'Running'
-            if ($service.Status -ne 'Stopped') {
-                Stop-Service -Name 'zapret' -Force -ErrorAction Stop
-                $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(10))
-            }
-        } catch { }
-        try { Get-Process -Name 'winws' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch { }
-    }
-    return $wasRunning
+    if ($env:OS -ne 'Windows_NT') { return $false }
+    $legacy=Get-NrOwnedService073 -Root $Root
+    $workers=@(Get-NrWorkerStates -Root $Root | Where-Object { $_.status -eq 'running' })
+    $active=@($workers | Where-Object { (Get-NrWorkerProcessIdentity -State $_).status -eq 'verified' })
+    $script:NrRuntimeBefore073=[pscustomobject]@{legacyRunning=($null -ne $legacy -and $legacy.State -eq 'Running');workers=$active}
+    Stop-NrOwnedRuntime073 -Root $Root
+    return ($script:NrRuntimeBefore073.legacyRunning -or $active.Count -gt 0)
 }
 
 function Start-NexRouteRuntime {
     param([bool]$WasRunning)
     if (-not $WasRunning -or $env:OS -ne 'Windows_NT') { return $null }
-    $controller = Join-Path $Root '.service\nexroute-services.ps1'
-    if (Test-Path -LiteralPath $controller -PathType Leaf) {
-        try {
-            return (& $controller -Mode Restart -Root $Root | Select-Object -Last 1)
-        } catch {
-            return $_.Exception.Message
-        }
+    if ($script:NrRuntimeBefore073.legacyRunning) {
+        $service=Get-NrOwnedService073 -Root $Root -RequireOwnership
+        if (-not $service) { throw 'Previously running owned NexRoute service is missing.' }
+        Start-Service -Name zapret -ErrorAction Stop
+        (Get-Service -Name zapret).WaitForStatus('Running',[TimeSpan]::FromSeconds(10))
     }
-    return 'Service controller was not found after the update.'
+    foreach ($worker in @($script:NrRuntimeBefore073.workers)) {
+        $state=Read-NrWorkerState -Root $Root -ServiceId $worker.serviceId
+        if ($state -and (Test-NrWorkerProcess -State $state)) { continue }
+        Start-NrServiceWorker -Root $Root -ServiceId $worker.serviceId -Strategy $worker.strategy -Executable $worker.executable -Arguments ([string[]]$worker.arguments) -FilterTokens ([string[]]$worker.filterTokens) -Generation ([int]$worker.generation+1) | Out-Null
+    }
+    return 'Owned NexRoute runtime restored.'
 }
 
 function New-NexRouteBackup {
@@ -498,13 +498,14 @@ function Test-NexRoutePostUpdateHealth {
     }
 
     if ($WasRunning -and $env:OS -eq 'Windows_NT') {
-        $runtimeHealthy = $false
-        try {
-            $service = Get-Service -Name 'zapret' -ErrorAction Stop
-            $runtimeHealthy = $service.Status -eq 'Running'
-        } catch { }
-        if (-not $runtimeHealthy) {
-            try { $runtimeHealthy = $null -ne (Get-Process -Name 'winws' -ErrorAction SilentlyContinue | Select-Object -First 1) } catch { }
+        $runtimeHealthy=$true
+        if ($script:NrRuntimeBefore073.legacyRunning) {
+            $service=Get-NrOwnedService073 -Root $Root -RequireOwnership
+            $runtimeHealthy=($null -ne $service -and $service.State -eq 'Running')
+        }
+        foreach ($worker in @($script:NrRuntimeBefore073.workers)) {
+            $state=Read-NrWorkerState -Root $Root -ServiceId $worker.serviceId
+            if (-not $state -or -not (Test-NrWorkerProcess -State $state)) { $runtimeHealthy=$false }
         }
         if (-not $runtimeHealthy) {
             throw 'NexRoute post-update health check failed: runtime was active before the update but did not return to a healthy running state.'
@@ -570,12 +571,15 @@ function Install-NexRouteVerifiedPackage {
             Message = $State.lastMessage
         }
     } catch {
+        $failure=$_.Exception.Message
         try {
+            Stop-NrOwnedRuntime073 -Root $Root
             Copy-NexRouteDirectoryContents -Source $backupPath -Destination $Root
             Restore-NexRoutePreservedState -Source $preserveDirectory
+            if ((Get-NexRouteCurrentVersion) -ne $currentVersion) { throw 'Restored version does not match the backup.' }
             [void](Start-NexRouteRuntime -WasRunning $wasRunning)
-        } catch { }
-        throw "Update failed and the previous package was restored: $($_.Exception.Message)"
+        } catch { throw "Update failed: $failure; automatic rollback failed: $($_.Exception.Message)" }
+        throw "Update failed and the previous package was restored: $failure"
     }
 }
 
@@ -606,8 +610,9 @@ function Test-NexRouteCheckDue {
     param([Parameter(Mandatory)]$State)
     if ($Force) { return $true }
     if ([string]::IsNullOrWhiteSpace([string]$State.nextCheckUtc)) { return $true }
-    $next = [DateTime]::MinValue
-    if (-not [DateTime]::TryParse([string]$State.nextCheckUtc, [ref]$next)) { return $true }
+    [DateTime]$next = [DateTime]::MinValue
+    if ($State.nextCheckUtc -is [DateTime]) { $next = $State.nextCheckUtc }
+    elseif (-not [DateTime]::TryParse([string]$State.nextCheckUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$next)) { return $true }
     return [DateTime]::UtcNow -ge $next.ToUniversalTime()
 }
 
@@ -626,10 +631,10 @@ function Invoke-NexRouteInstallLatest {
         }
     }
     $verified = Get-NexRouteVerifiedPackage -Release $check.Release
-    return Install-NexRouteVerifiedPackage -VerifiedPackage $verified -Release $check.Release -State $State
+    return Invoke-NrRuntimeLock073 -Root $Root -Action { Install-NexRouteVerifiedPackage -VerifiedPackage $verified -Release $check.Release -State $State }
 }
 
-function Invoke-NexRouteRollback {
+function Invoke-NexRouteRollbackCore073 {
     param([Parameter(Mandatory)]$State)
     if (-not (Test-Path -LiteralPath $backupRoot -PathType Container)) {
         throw 'No NexRoute update backups are available.'
@@ -676,12 +681,20 @@ function Invoke-NexRouteRollback {
             Message = $restoredState.lastMessage
         }
     } catch {
+        $failure=$_.Exception.Message
         try {
+            Stop-NrOwnedRuntime073 -Root $Root
             Copy-NexRouteDirectoryContents -Source $safetyPath -Destination $Root
+            if ((Get-NexRouteCurrentVersion) -ne $currentVersion) { throw 'Safety backup version mismatch.' }
             [void](Start-NexRouteRuntime -WasRunning $wasRunning)
-        } catch { }
-        throw "Rollback failed and the current package was restored: $($_.Exception.Message)"
+        } catch { throw "Rollback failed: $failure; safety restoration failed: $($_.Exception.Message)" }
+        throw "Rollback failed and the current package was restored: $failure"
     }
+}
+
+function Invoke-NexRouteRollback {
+    param([Parameter(Mandatory)]$State)
+    return Invoke-NrRuntimeLock073 -Root $Root -Action { Invoke-NexRouteRollbackCore073 -State $State }
 }
 
 function Invoke-NexRouteMenu {

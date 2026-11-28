@@ -1,4 +1,4 @@
-# Архитектура NexRoute 0.7.2 🏗️
+# Архитектура NexRoute 0.7.3 🏗️
 
 ## Принцип
 
@@ -40,6 +40,10 @@ Flowseal 1.10.3 содержит 22 upstream-стратегии, включая 
 Во время сборки manifest проверяется до изменения файлов. Сгенерированные результаты связаны SHA-256 в `.service/strategy-refresh-report.json` и `.service/patch-report.json`; финальная проверка пакета повторно вычисляет manifest digest и per-profile hashes. Release validation публикует те же provenance данные.
 
 В runtime приложение читает только установленные локальные JSON/BAT-файлы: Strategy Builder показывает read-only projection, preview и worker selection используют те же ID и имена файлов. Сеть не используется для загрузки произвольных стратегий. Подробнее: [STRATEGY_MANIFEST.md](STRATEGY_MANIFEST.md).
+
+## Безопасность runtime 0.7.3
+
+Общий модуль `nexroute-runtime-safety.ps1` и entrypoint `nexroute-runtime-action.ps1` ограничивают системные изменения принадлежащими установке службами и процессами. Общая блокировка worker host и updater предотвращает перекрытие операций. Подробности: [RUNTIME_SAFETY_073.md](RUNTIME_SAFETY_073.md).
 
 ## Service Matrix worker runtime 0.7.2
 
@@ -288,7 +292,7 @@ Flowseal update requires a dedicated PR:
 1. review release notes and source/asset changes;
 2. verify exact archive and digest;
 3. update manifest;
-4. inspect all 23 patch targets;
+4. inspect all 24 patch targets;
 5. rebuild online/offline;
 6. run full behavioral and desktop gate;
 7. validate Windows 10/11 live scenarios separately;
