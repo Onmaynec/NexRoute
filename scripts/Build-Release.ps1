@@ -180,6 +180,53 @@ if defined NEXROUTE_REFRESH_FILE (
         -PatchId 'service.refresh-exit'
     $operations++
 
+
+    # The upstream legacy menu used taskkill and removed shared WinDivert
+    # services. Replace the entire destructive routes, retaining the patch ID.
+    $safeHeader=@'
+@echo off
+for %%I in ("%~dp0.") do set "NEXROUTE_INSTALL_ROOT=%%~fI"
+if exist "%~dp0nexroute-runtime-action.ps1" for %%I in ("%~dp0..") do set "NEXROUTE_INSTALL_ROOT=%%~fI"
+'@ -replace "`n",$nl
+    $content=Replace-RequiredLiteral -Content $content -OldValue '@echo off' -NewValue $safeHeader -PatchId 'service.install-root'
+    $operations++
+    $removeBlock=@'
+:service_remove
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%NEXROUTE_INSTALL_ROOT%\.service\nexroute-runtime-action.ps1" -Action Remove
+if errorlevel 1 exit /b 1
+goto menu
+
+'@ -replace "`n",$nl
+    $removePattern='(?ms)^:service_remove\r?\n.*?(?=^:: INSTALL =+)'
+    if ([regex]::Matches($content,$removePattern).Count -ne 1) { throw 'Legacy removal anchor mismatch.' }
+    $content=[regex]::Replace($content,$removePattern,[System.Text.RegularExpressions.MatchEvaluator]{param($m) $removeBlock})
+    $operations++
+    $diagnosticBlock=@'
+:service_diagnostics
+if exist "%NEXROUTE_INSTALL_ROOT%\.service\nexroute-ui.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%NEXROUTE_INSTALL_ROOT%\.service\nexroute-ui.ps1" -Mode Status
+echo Use NexRoute Diagnostic Core for safe diagnostics and repair.
+pause
+goto menu
+
+'@ -replace "`n",$nl
+    $diagnosticPattern='(?ms)^:service_diagnostics\r?\n.*?(?=^:: GAME SWITCH =+)'
+    if ([regex]::Matches($content,$diagnosticPattern).Count -ne 1) { throw 'Legacy diagnostics anchor mismatch.' }
+    $content=[regex]::Replace($content,$diagnosticPattern,[System.Text.RegularExpressions.MatchEvaluator]{param($m) $diagnosticBlock})
+    $operations++
+    $installPattern='(?ms)^net stop %SRVCNAME% >nul 2>&1\r?\nsc delete %SRVCNAME% >nul 2>&1\r?\nsc create %SRVCNAME%[^\r\n]*\r?\nsc description %SRVCNAME%[^\r\n]*\r?\nsc start %SRVCNAME%[^\r\n]*'
+    if ([regex]::Matches($content,$installPattern).Count -ne 1) { throw 'Legacy install anchor mismatch.' }
+    $installBlock=@'
+set "NEXROUTE_LEGACY_ARGUMENTS=!ARGS!"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%NEXROUTE_INSTALL_ROOT%\.service\nexroute-runtime-action.ps1" -Action InstallLegacy
+if errorlevel 1 exit /b 1
+'@ -replace "`n",$nl
+    $content=[regex]::Replace($content,$installPattern,[System.Text.RegularExpressions.MatchEvaluator]{param($m) $installBlock})
+    # The packaged legacy BAT lives under .service, not the product root.
+    # Preserve its self-reference in the bootstrap; relocate other paths.
+    $bootstrapLength=$safeHeader.Length
+    $content=$content.Substring(0,$bootstrapLength)+$content.Substring($bootstrapLength).Replace('%~dp0','%NEXROUTE_INSTALL_ROOT%\').Replace('-Root "%NEXROUTE_INSTALL_ROOT%\"','-Root "%NEXROUTE_INSTALL_ROOT%"')
+    $operations++
+
     Write-AsciiFile -Path $Path -Content $content
     return $operations
 }
@@ -255,6 +302,21 @@ if (Test-Path -LiteralPath $nrLanguagePath -PathType Leaf) {
         $content = Replace-RequiredLiteral -Content $content -OldValue $pair[0] -NewValue $pair[1] -PatchId ("testlab.locale-{0}" -f ($index + 1)) -ExpectedCount $expectedCount
         $operations++
     }
+
+
+    $stopLine='    Get-Process -Name "winws" -ErrorAction SilentlyContinue | Stop-Process -Force'
+    $safeStop=@'
+    $nrRoot=Split-Path $PSScriptRoot -Parent
+    . (Join-Path $nrRoot '.service/next/nexroute-runtime-safety.ps1')
+    . (Join-Path $nrRoot '.service/next/nexroute-workers.ps1')
+    Invoke-NrOwnedServiceAction073 -Root $nrRoot -Action Stop
+'@ -replace "`n",$nl
+    $content=Replace-RequiredLiteral -Content $content -OldValue $stopLine -NewValue $safeStop -PatchId 'testlab.scoped-stop'
+    $operations++
+    $snapshotLine='return Get-CimInstance Win32_Process -Filter "Name=''winws.exe''" |'
+    $snapshotSafe='return Get-CimInstance Win32_Process -Filter "Name=''winws.exe''" | Where-Object { $_.ExecutablePath -and [string]::Equals($_.ExecutablePath,(Join-Path (Split-Path $PSScriptRoot -Parent) ''bin\winws.exe''),[StringComparison]::OrdinalIgnoreCase) } |'
+    $content=Replace-RequiredLiteral -Content $content -OldValue $snapshotLine -NewValue $snapshotSafe -PatchId 'testlab.scoped-snapshot'
+    $operations++
 
     [System.IO.File]::WriteAllText($Path, $content, (New-Object System.Text.UTF8Encoding($false)))
     return $operations

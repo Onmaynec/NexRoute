@@ -309,6 +309,7 @@ if (-not (Get-Variable -Name NrApplyPerServiceStrategiesV1 -Scope Script -ErrorA
 function Apply-NrPerServiceStrategies {
     [CmdletBinding()]
     param()
+    Invoke-NrRuntimeLock073 -Root $script:NrRoot -Action {
     $mapping=$script:NrState.perServiceStrategies
     if ($null -eq $mapping -or (Get-NrPerServiceMappingEntries -Mapping $mapping).Count -eq 0) {
         throw 'Select at least one service strategy before applying the worker runtime.'
@@ -324,10 +325,7 @@ function Apply-NrPerServiceStrategies {
     $configurationPath=Save-NrServiceWorkerConfiguration -Configuration $configuration
     Stop-NrStrategyRuntime
     Stop-NrPerServiceWorkerRuntime
-    foreach ($existing in @(Get-Service -Name 'NexRoute_*' -ErrorAction SilentlyContinue)) {
-        try { Stop-Service -Name $existing.Name -Force -ErrorAction SilentlyContinue } catch { }
-        try { & sc.exe delete $existing.Name | Out-Null } catch { }
-    }
+    Stop-NrOwnedLegacyServices073 -Root $script:NrRoot -Remove
     $supervisorPid=Start-NrPerServiceWorkerRuntime -ConfigurationPath $configurationPath
     foreach ($service in $configuration.services) {
         Save-NrStrategyHistory -Action 'per-service-family-worker-start' -Strategy ([string]$service.strategies[0].name) -Details @{
@@ -346,5 +344,6 @@ function Apply-NrPerServiceStrategies {
         resolvedMode=$configuration.resolvedMode
         serviceCount=@($configuration.services).Count
         supervisorPid=$supervisorPid
+    }
     }
 }

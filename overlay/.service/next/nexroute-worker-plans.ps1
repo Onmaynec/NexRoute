@@ -169,7 +169,7 @@ function New-NrServiceWorkerConfiguration {
     $configuration=[ordered]@{
         schemaVersion=1
         generatedUtc=[DateTime]::UtcNow.ToString('o')
-        generator='NexRoute 0.7.2'
+        generator='NexRoute 0.7.3'
         services=$services.ToArray()
     }
     $plans=New-Object 'System.Collections.Generic.List[object]'
@@ -184,7 +184,11 @@ function New-NrServiceWorkerConfiguration {
 function Save-NrServiceWorkerConfiguration {
     param([Parameter(Mandatory)]$Configuration)
     $path=Join-Path $script:NrService 'service-workers.json'
-    [IO.File]::WriteAllText($path,($Configuration | ConvertTo-Json -Depth 30)+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
+    $temporary=$path+'.tmp-'+[guid]::NewGuid().ToString('N')
+    try {
+        [IO.File]::WriteAllText($temporary,($Configuration | ConvertTo-Json -Depth 30)+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $temporary -Destination $path -Force
+    } finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
     return $path
 }
 
@@ -192,38 +196,39 @@ function Get-NrWorkerSupervisorPidPath {
     return Join-Path (Get-NrWorkerRuntimeDirectory -Root $script:NrRoot) 'supervisor.pid'
 }
 
+function Get-NrWorkerRuntimeTaskName073 {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try { $key=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:NrRoot.TrimEnd('\','/').ToLowerInvariant()))).Replace('-','').Substring(0,16) }
+    finally { $sha.Dispose() }
+    return 'NexRoute Worker Runtime '+$key
+}
+
 function Stop-NrPerServiceWorkerRuntime {
     $pidPath=Get-NrWorkerSupervisorPidPath
     if (Test-Path -LiteralPath $pidPath -PathType Leaf) {
         $raw=(Get-Content -LiteralPath $pidPath -Raw -Encoding UTF8).Trim()
-        $supervisorPid=0
-        $verified=$false
         if ($raw -match '^[0-9]{1,10}$') {
-            # Backward-compatible 0.7.1 PID file: confirm the full command line
-            # refers to our worker host + root before stopping anything.
-            $supervisorPid=[int]$raw
-            $process=Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $supervisorPid) -ErrorAction SilentlyContinue
-            if (-not $process) { $verified=$true }
-            elseif ([string]$process.CommandLine -like ('*nexroute-worker-host.ps1*') -and
-                [string]$process.CommandLine -like ('*'+$script:NrRoot+'*') -and
-                [string]$process.CommandLine -match '(?i)-Mode\s+Supervise') {
-                $verified=$true
+            if (Get-Process -Id ([int]$raw) -ErrorAction SilentlyContinue) {
+                throw 'Legacy supervisor PID has no process identity; stop it manually after inspection.'
             }
         } else {
             try { $record=$raw | ConvertFrom-Json -ErrorAction Stop }
             catch { throw 'Supervisor PID record is corrupt; refusing to stop an unidentified process.' }
-            $supervisorPid=[int]$record.pid
             $identity=Get-NrWorkerProcessIdentity -State $record
-            if ($identity.status -in @('verified','exited')) { $verified=$true }
+            if ($identity.status -eq 'verified') { Stop-NrOwnedEngineProcess073 -Identity $record }
+            elseif ($identity.status -ne 'exited') { throw 'Cannot verify NexRoute supervisor identity; refusing to stop this PID.' }
         }
-        if (-not $verified) { throw 'Cannot verify NexRoute supervisor identity; refusing to stop this PID.' }
-        if ($supervisorPid -gt 0) { Stop-Process -Id $supervisorPid -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath $pidPath -Force -ErrorAction Stop
     }
     Stop-NrWorkerSet -Root $script:NrRoot
     if ($env:OS -eq 'Windows_NT') {
-        $task=Get-ScheduledTask -TaskName 'NexRoute Worker Runtime' -ErrorAction SilentlyContinue
-        if ($task) { Unregister-ScheduledTask -TaskName 'NexRoute Worker Runtime' -Confirm:$false -ErrorAction Stop }
+        $taskName=Get-NrWorkerRuntimeTaskName073
+        $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($task) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop }
+        $legacyTask=Get-ScheduledTask -TaskName 'NexRoute Worker Runtime' -ErrorAction SilentlyContinue
+        if ($legacyTask -and @($legacyTask.Actions | Where-Object { [string]$_.WorkingDirectory -ieq $script:NrRoot }).Count -eq 1) {
+            Unregister-ScheduledTask -TaskName 'NexRoute Worker Runtime' -Confirm:$false -ErrorAction Stop
+        }
     }
 }
 
@@ -236,21 +241,21 @@ function Register-NrWorkerRuntimeTask {
     $action=New-ScheduledTaskAction -Execute $powerShell -Argument $arguments -WorkingDirectory $script:NrRoot
     $trigger=New-ScheduledTaskTrigger -AtLogOn
     $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-    Register-ScheduledTask -TaskName 'NexRoute Worker Runtime' -Action $action -Trigger $trigger -Settings $settings -RunLevel Highest -Force | Out-Null
-    return 'NexRoute Worker Runtime'
+    $taskName=Get-NrWorkerRuntimeTaskName073
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -RunLevel Highest -Force | Out-Null
+    return $taskName
 }
 
 function Start-NrPerServiceWorkerRuntime {
     param([Parameter(Mandatory)][string]$ConfigurationPath)
     $hostPath=Join-Path $script:NrService 'nexroute-worker-host.ps1'
-    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $hostPath -Mode Start -Root $script:NrRoot -ConfigPath $ConfigurationPath | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Worker host Start returned exit code $LASTEXITCODE." }
+    & $hostPath -Mode Start -Root $script:NrRoot -ConfigPath $ConfigurationPath | Out-Null
 
     $arguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$hostPath,'-Mode','Supervise',
         '-Root',$script:NrRoot,'-ConfigPath',$ConfigurationPath,'-IntervalSeconds','20','-FailureThreshold','3','-CooldownSeconds','30')
     $process=$null
     try {
-        $process=Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WorkingDirectory $script:NrRoot -WindowStyle Hidden -PassThru
+        $process=Start-Process -FilePath 'powershell.exe' -ArgumentList (@($arguments | ForEach-Object { ConvertTo-NrWorkerArgument072 -Value ([string]$_) }) -join ' ') -WorkingDirectory $script:NrRoot -WindowStyle Hidden -PassThru
         $record=[ordered]@{
             schemaVersion=2
             pid=[int]$process.Id
@@ -268,6 +273,7 @@ function Start-NrPerServiceWorkerRuntime {
 }
 
 function Apply-NrPerServiceStrategies {
+    Invoke-NrRuntimeLock073 -Root $script:NrRoot -Action {
     $mapping=$script:NrState.perServiceStrategies
     if ($null -eq $mapping -or (Get-NrPerServiceMappingEntries -Mapping $mapping).Count -eq 0) {
         throw 'Select at least one service strategy before applying the worker runtime.'
@@ -276,14 +282,12 @@ function Apply-NrPerServiceStrategies {
     $configurationPath=Save-NrServiceWorkerConfiguration -Configuration $configuration
     Stop-NrStrategyRuntime
     Stop-NrPerServiceWorkerRuntime
-    foreach ($existing in @(Get-Service -Name 'NexRoute_*' -ErrorAction SilentlyContinue)) {
-        try { Stop-Service -Name $existing.Name -Force -ErrorAction SilentlyContinue } catch { }
-        try { & sc.exe delete $existing.Name | Out-Null } catch { }
-    }
+    Stop-NrOwnedLegacyServices073 -Root $script:NrRoot -Remove
     $supervisorPid=Start-NrPerServiceWorkerRuntime -ConfigurationPath $configurationPath
     foreach ($service in $configuration.services) {
         Save-NrStrategyHistory -Action 'per-service-worker-start' -Strategy ([string]$service.strategies[0].name) -Details @{ service=[string]$service.id; supervisorPid=$supervisorPid; fallbackCount=(@($service.strategies).Count-1) }
     }
     Send-NrNotification -Title 'NexRoute' -Message ('Started '+@($configuration.services).Count+' isolated service workers.') -Level Info
     return [pscustomobject]@{ configurationPath=$configurationPath; serviceCount=@($configuration.services).Count; supervisorPid=$supervisorPid }
+    }
 }

@@ -1,5 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'nexroute-runtime-safety.ps1')
+. (Join-Path $PSScriptRoot 'nexroute-workers.ps1')
 
 function Get-NrStrategies {
     $files = @(Get-ChildItem -LiteralPath $script:NrRoot -Filter '*.bat' -File -ErrorAction SilentlyContinue | Where-Object {
@@ -81,15 +83,7 @@ function Show-NrInstallStrategy {
 
 function Remove-NrServices {
     if (-not (Confirm-NrY -Message (T 'purgeConfirm'))) { return }
-    foreach ($name in @('zapret','WinDivert','WinDivert14')) {
-        try { Stop-Service -Name $name -Force -ErrorAction SilentlyContinue } catch { }
-        try { & sc.exe delete $name | Out-Null } catch { }
-    }
-    foreach ($service in @(Get-Service -Name 'NexRoute_*' -ErrorAction SilentlyContinue)) {
-        try { Stop-Service -Name $service.Name -Force -ErrorAction SilentlyContinue } catch { }
-        try { & sc.exe delete $service.Name | Out-Null } catch { }
-    }
-    try { Get-Process -Name winws -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch { }
+    Invoke-NrOwnedServiceAction073 -Root $script:NrRoot -Action Remove
     Save-NrStrategyHistory -Action 'purge' -Strategy (Get-NrInstalledStrategy) -Details @{}
     Send-NrNotification -Title 'NexRoute' -Message (T 'purgeDone') -Level Info
     Show-NrMessage -Title (T 'deleteConfig') -Message (T 'purgeDone') -Color Green
@@ -248,8 +242,7 @@ function Get-NrProbeTargets {
 }
 
 function Stop-NrStrategyRuntime {
-    try { Stop-Service -Name zapret -Force -ErrorAction SilentlyContinue } catch { }
-    try { Get-Process -Name winws -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch { }
+    Invoke-NrOwnedServiceAction073 -Root $script:NrRoot -Action Stop
     Start-Sleep -Milliseconds 400
 }
 
@@ -262,7 +255,7 @@ function Start-NrTemporaryStrategy {
         $command='"' + $Strategy.FullName + '"'
         Start-Process -FilePath $env:ComSpec -ArgumentList @('/d','/c',$command) -WindowStyle Hidden | Out-Null
         Start-Sleep -Seconds 3
-        return [bool](Get-Process -Name winws -ErrorAction SilentlyContinue)
+        return (@(Get-NrOwnedEngineProcesses073 -Root $script:NrRoot).Count -gt 0)
     } finally { $env:NO_UPDATE_CHECK=$old }
 }
 
@@ -433,10 +426,7 @@ function Apply-NrPerServiceStrategies {
     if ($properties.Count -eq 0 -and $map -is [hashtable]) { $properties=@($map.GetEnumerator() | ForEach-Object { [pscustomobject]@{ Name=$_.Key; Value=$_.Value } }) }
     if ($properties.Count -eq 0) { return }
     Stop-NrStrategyRuntime
-    foreach ($existing in @(Get-Service -Name 'NexRoute_*' -ErrorAction SilentlyContinue)) {
-        try { Stop-Service -Name $existing.Name -Force -ErrorAction SilentlyContinue } catch { }
-        & sc.exe delete $existing.Name | Out-Null
-    }
+    Stop-NrOwnedLegacyServices073 -Root $script:NrRoot -Remove
     $strategies=Get-NrStrategies
     foreach ($property in $properties) {
         $serviceId=[string]$property.Name

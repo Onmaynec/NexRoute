@@ -149,7 +149,7 @@ function Initialize-NrEnvironment {
 
     try {
         $versionPath = Join-Path $script:NrService 'version.txt'
-        $version = if (Test-Path -LiteralPath $versionPath -PathType Leaf) { (Get-Content -LiteralPath $versionPath -Raw -Encoding UTF8).Trim() } else { '0.6.5' }
+        $version = if (Test-Path -LiteralPath $versionPath -PathType Leaf) { (Get-Content -LiteralPath $versionPath -Raw -Encoding UTF8).Trim() } else { 'unknown' }
         [Console]::Title = "NexRoute $version"
     } catch { }
 }

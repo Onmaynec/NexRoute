@@ -15,6 +15,7 @@ $ErrorActionPreference='Stop'
 if (-not $Root) { $Root=Split-Path -Parent $PSScriptRoot }
 $Root=[IO.Path]::GetFullPath($Root)
 . (Join-Path $PSScriptRoot 'next/nexroute-workers.ps1')
+. (Join-Path $PSScriptRoot 'next/nexroute-runtime-safety.ps1')
 . (Join-Path $PSScriptRoot 'next/nexroute-worker-scopes-072.ps1')
 . (Join-Path $PSScriptRoot 'next/nexroute-family-probe.ps1')
 if (-not $ConfigPath) { $ConfigPath=Join-Path $PSScriptRoot 'service-workers.json' }
@@ -138,7 +139,7 @@ function Test-NrServiceProbe {
 function Resolve-NrWorkerReplacement {
     param([Parameter(Mandatory)][object]$State,[Parameter(Mandatory)][object]$Configuration)
     $service=@($Configuration.services | Where-Object { [string]$_.id -eq [string]$State.serviceId } | Select-Object -First 1)
-    if ($service.Count -eq 0) { return $null }
+    if ($service.Count -eq 0 -or -not [bool](Get-NrHostPropertyValue -Object $service[0] -Name 'enabled' -Default $true)) { return $null }
     $strategies=@($service[0].strategies)
     $current=-1
     for ($index=0;$index -lt $strategies.Count;$index++) { if ([string]$strategies[$index].name -eq [string]$State.strategy) { $current=$index; break } }
@@ -154,7 +155,7 @@ function Invoke-NrHostCycle {
     $probe={
         param($state)
         $service=@($Configuration.services | Where-Object { [string]$_.id -eq [string]$state.serviceId } | Select-Object -First 1)
-        if ($service.Count -eq 0) { return $false }
+        if ($service.Count -eq 0 -or -not [bool](Get-NrHostPropertyValue -Object $service[0] -Name 'enabled' -Default $true)) { return $false }
         return [bool](& $probeFunction -Service $service[0])
     }.GetNewClosure()
     $replacement={ param($state) & $replacementFunction -State $state -Configuration $Configuration }.GetNewClosure()
@@ -164,20 +165,7 @@ function Invoke-NrHostCycle {
 function Invoke-NrHostOperationLock072 {
     [CmdletBinding()]
     param([Parameter(Mandatory)][scriptblock]$Action)
-    $sha=[Security.Cryptography.SHA256]::Create()
-    try { $hash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Root.ToLowerInvariant()))).Replace('-','') }
-    finally { $sha.Dispose() }
-    $mutex=[Threading.Mutex]::new($false,('Global\NexRoute.WorkerOperation.'+$hash.Substring(0,24)))
-    $owns=$false
-    try {
-        try { $owns=$mutex.WaitOne(10000) }
-        catch [Threading.AbandonedMutexException] { $owns=$true }
-        if (-not $owns) { throw 'Worker management is already busy; retry after the active operation finishes.' }
-        return & $Action
-    } finally {
-        if ($owns) { $mutex.ReleaseMutex() }
-        $mutex.Dispose()
-    }
+    Invoke-NrRuntimeLock073 -Root $Root -Action $Action
 }
 
 function Get-NrHostService072 {
@@ -276,7 +264,15 @@ switch ($Mode) {
             catch [Threading.AbandonedMutexException] { $owns=$true }
             if (-not $owns) { Write-Warning 'NexRoute worker supervisor is already active for this installation.'; return }
             while ($true) {
-                $events=@(Invoke-NrHostOperationLock072 -Action { Invoke-NrHostCycle -Configuration $configuration })
+                try {
+                    $events=@(Invoke-NrHostOperationLock072 -Action {
+                        $fresh=Read-NrWorkerConfiguration
+                        Invoke-NrHostCycle -Configuration $fresh
+                    })
+                } catch {
+                    Write-Warning ('Worker cycle skipped: '+$_.Exception.Message)
+                    $events=@()
+                }
                 foreach ($event in $events) {
                     if ($event.action -eq 'failover') {
                         Write-Host ("Failover {0}: {1} -> {2} (PID {3}; cooldown {4}s)" -f $event.serviceId,$event.oldStrategy,$event.newStrategy,$event.newPid,$event.cooldownSeconds) -ForegroundColor Yellow

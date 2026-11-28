@@ -41,8 +41,17 @@ function Get-NrWorkerStates {
     param([Parameter(Mandatory)][string]$Root)
     $states = New-Object 'System.Collections.Generic.List[object]'
     foreach ($file in @(Get-ChildItem -LiteralPath (Get-NrWorkerRuntimeDirectory -Root $Root) -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
-        try { $states.Add((Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json)) }
-        catch { throw "Worker state cannot be read: $($file.Name)" }
+        try {
+            $state=Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (-not $state -or (ConvertTo-NrWorkerId ([string]$state.serviceId)) -ne $file.BaseName -or
+                [string]$state.status -notin @('running','stopped','failed','identity-unverified') -or
+                $null -eq $state.strategy -or $null -eq $state.generation -or $null -eq $state.pid -or
+                [int]$state.generation -lt 0 -or [int]$state.pid -lt 0) { throw 'Invalid worker state.' }
+            $states.Add($state)
+        } catch {
+            # Preserve corrupt bytes for recovery, never infer ownership from them.
+            $states.Add([pscustomobject]@{serviceId=$file.BaseName;strategy='';pid=0;generation=0;status='state-invalid';lastErrorCode='NR-WORKER-STATE'})
+        }
     }
     return $states.ToArray()
 }
@@ -68,10 +77,10 @@ function Get-NrWorkerProcessIdentity {
     try {
         if ($process.HasExited) { return [pscustomobject]@{status='exited';pid=$pidValue;reason='exited'} }
         $storedStart=[datetime]::MinValue
-        $storedText=''
-        if ($State.PSObject.Properties['processStartedUtc']) { $storedText=[string]$State.processStartedUtc }
-        if ([string]::IsNullOrWhiteSpace($storedText) -or
-            -not [DateTime]::TryParse($storedText,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$storedStart)) {
+        $storedValue=$null
+        if ($State.PSObject.Properties['processStartedUtc']) { $storedValue=$State.processStartedUtc }
+        if ($storedValue -is [datetime]) { $storedStart=$storedValue }
+        elseif (-not $storedValue -or -not [DateTime]::TryParse([string]$storedValue,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$storedStart)) {
             return [pscustomobject]@{status='unverified';pid=$pidValue;reason='missing-process-identity'}
         }
         $actualStart=$process.StartTime.ToUniversalTime()
@@ -286,10 +295,11 @@ function Get-NrWorkerStateValue072 {
 
 function Get-NrWorkerCooldown072 {
     param($State)
-    $text=[string](Get-NrWorkerStateValue072 $State 'cooldownUntilUtc' '')
+    $text=Get-NrWorkerStateValue072 $State 'cooldownUntilUtc' ''
     if (-not $text) { return $false }
     $until=[datetime]::MinValue
-    if (-not [DateTime]::TryParse($text,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$until)) { return $false }
+    if ($text -is [datetime]) { $until=$text }
+    elseif (-not [DateTime]::TryParse([string]$text,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$until)) { return $false }
     return [DateTime]::UtcNow -lt $until.ToUniversalTime()
 }
 
@@ -381,6 +391,7 @@ function Invoke-NrWorkerSupervisorCycle {
 function Stop-NrWorkerSet {
     param([Parameter(Mandatory)][string]$Root)
     foreach ($state in @(Get-NrWorkerStates -Root $Root | Where-Object { $_.status -ne 'stopped' })) {
+        if ($state.status -eq 'state-invalid') { throw 'Corrupt worker state; refusing to infer process ownership.' }
         if (-not (Stop-NrServiceWorker -Root $Root -ServiceId ([string]$state.serviceId))) {
             throw "Worker '$($state.serviceId)' could not be stopped safely: process identity is unverified."
         }

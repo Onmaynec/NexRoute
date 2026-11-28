@@ -134,7 +134,7 @@ Describe 'NexRoute 0.6.0 update transaction policy' {
             )
             $result=Complete-NrUpdateTransaction -Root $fixture -FromVersion '0.5.0' -ToVersion '0.6.0' -HealthResults $health `
                 -ControlNodeProbe { param($rootPath) [pscustomobject]@{ passed=$false; exitCode=7; elapsedMs=120; message='parser failure' } } `
-                -Rollback { param($rootPath,$from,$to) $script:rollbackCalls++; return 'restored' }
+                -Rollback { param($rootPath,$from,$to) $script:rollbackCalls++; return [pscustomobject]@{ Status='rolled-back'; Version=$from } }
 
             $result.status | Should -Be 'rolled-back'
             $result.controlNodeSmoke.exitCode | Should -Be 7

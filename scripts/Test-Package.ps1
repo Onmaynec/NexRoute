@@ -27,7 +27,7 @@ $required = @(
     'service.bat','nexroute.bat','nexroute-update.cmd','nexroute-tray.cmd','nexroute-tray-install.cmd','NexRoute.lnk','general.bat','utils/test zapret.ps1','bin/winws.exe',
     'bin/WinDivert.dll','bin/WinDivert64.sys','.service/nexroute.ico','.service/native/NexRoute.Tray.exe','.service/portable-tools.json',
     '.service/nexroute-ui.ps1','.service/nexroute-services.ps1','.service/services.json',
-    '.service/legacy-service.bat','.service/nexroute-console.ps1','.service/nexroute-monitor.ps1','.service/nexroute-tray.ps1','.service/nexroute-worker-host.ps1',
+    '.service/legacy-service.bat','.service/nexroute-console.ps1','.service/nexroute-monitor.ps1','.service/nexroute-tray.ps1','.service/nexroute-worker-host.ps1','.service/nexroute-runtime-action.ps1','.service/next/nexroute-runtime-safety.ps1',
     '.service/next/nexroute-common.ps1','.service/next/nexroute-strategies.ps1','.service/next/nexroute-network.ps1',
     '.service/strategy-manifest.json','.service/strategy-refresh-report.json',
     '.service/next/nexroute-strategy-manifest.ps1','.service/next/nexroute-diagnostics-071.ps1','.service/next/nexroute-worker-ui-072.ps1',
@@ -101,6 +101,8 @@ foreach ($batchFile in $allBatchFiles) {
 
 $servicePath = Join-Path $extractPath '.service/legacy-service.bat'
 $service = Get-Content -LiteralPath $servicePath -Raw
+if ($service -match '(?i)taskkill\s+/IM\s+winws\.exe|sc\s+delete\s+\"?WinDivert') { throw 'Legacy service contains unsafe global runtime termination.' }
+if ($service -notmatch 'nexroute-runtime-action\.ps1') { throw 'Scoped runtime entrypoint is missing from legacy service.' }
 if ($service -notmatch 'if "!menu_choice!"=="14" goto nexroute_services_matrix') { throw 'legacy-service.bat is missing option 14.' }
 foreach ($token in @('-Mode Menu','-Mode Action','-Mode Status','-Mode StrategyPicker','-Mode PayloadManager','-Mode IpSetSwitch','-Mode SyncIpSet','-Mode SyncHosts','-Mode TestsIntro','-Mode Services')) {
     if ($service -notmatch [regex]::Escape($token)) { throw "legacy-service.bat is missing $token" }

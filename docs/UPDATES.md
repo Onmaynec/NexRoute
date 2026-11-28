@@ -1,4 +1,4 @@
-# 🔄 Безопасные обновления NexRoute 0.7.2
+# 🔄 Безопасные обновления NexRoute 0.7.3
 
 NexRoute использует stable-only updater с checksum, portable artifact-attestation verification, detached replacement transaction, post-update health policy и automatic rollback.
 
@@ -96,6 +96,7 @@ Rollback восстанавливает точный backup и запускае�
 0.6.6 -> 0.7.0
 0.7.0 -> 0.7.1
 0.7.1 -> 0.7.2
+0.7.2 -> 0.7.3
 ```
 
 ## Переход 0.7.0 → 0.7.1
@@ -105,6 +106,10 @@ Rollback восстанавливает точный backup и запускае�
 ## Переход 0.7.1 → 0.7.2
 
 Новые worker state files включают process identity. Если активный процесс запущен старым кодом и содержит только PID, NexRoute не завершает его без проверки. После ручной остановки старого supervisor и workers можно применить текущую конфигурацию и получить новые identity fields. Обновление сохраняет Service Matrix state, пользовательские списки и историю, а при сбое установки действует transactional rollback.
+
+## Переход 0.7.2 → 0.7.3
+
+Перед обновлением закройте старый runtime и убедитесь, что другие установки winws не запущены: код 0.7.2 не содержит новых проверок принадлежности. С версии 0.7.3 updater и worker host разделяют блокировку изменения runtime; сбой отката регистрируется как `rollback-failed`, а сбой запуска восстановленной версии — как `launch-failed`.
 
 ## Автоматический режим
 

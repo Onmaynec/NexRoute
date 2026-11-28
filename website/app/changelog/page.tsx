@@ -13,6 +13,11 @@ export const metadata = createMetadata(
 
 const fallback = [
   {
+    version: "0.7.3",
+    date: "2026-11-29",
+    summary: "Изоляция управления процессами, отдельные ошибки отката и запуска, обновление конфигурации supervisor и воспроизводимая сборка сайта.",
+  },
+  {
     version: "0.7.2",
     date: "2026-11-10",
     summary: "Service Matrix: безопасное управление PID, защита от второго supervisor, cooldown, диагностика пересечений фильтров и адресное управление workers.",
