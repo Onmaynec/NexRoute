@@ -1,4 +1,4 @@
-Describe 'NexRoute 0.6.3 Windows launcher and updater regression' {
+﻿Describe 'NexRoute 0.6.3 Windows launcher and updater regression' {
     BeforeAll {
         $root = Split-Path -Parent $PSScriptRoot
         $script:service = Get-Content -LiteralPath (Join-Path $root 'overlay/service.bat') -Raw

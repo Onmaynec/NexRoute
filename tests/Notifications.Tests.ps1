@@ -1,4 +1,4 @@
-Describe 'NexRoute 0.6.0 notification broker' {
+﻿Describe 'NexRoute 0.6.0 notification broker' {
     BeforeAll {
         $root=Split-Path -Parent $PSScriptRoot
         function Send-NrNotification { param($Title,$Message,$Level) return 'legacy' }

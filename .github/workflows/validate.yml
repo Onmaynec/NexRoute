@@ -139,8 +139,14 @@ jobs:
         with:
           show-progress: false
 
+      - name: Verify source encoding using Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Expected Windows PowerShell 5.1.' }
+          ./scripts/Test-PowerShellSourceEncoding.ps1
+
       - name: Build package from immutable pinned upstream
-        shell: pwsh
+        shell: powershell
         run: |
           $version = (Get-Content ./.service/version.txt -Raw).Trim()
           if ($version -ne '0.7.3') { throw "Expected 0.7.3, got $version" }

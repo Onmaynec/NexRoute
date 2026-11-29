@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 if (-not (Get-Variable -Name NrLegacySendNotification -Scope Script -ErrorAction SilentlyContinue)) {
