@@ -1,4 +1,4 @@
-Describe 'NexRoute 0.6.4 updater post-update health rollback' {
+﻿Describe 'NexRoute 0.6.4 updater post-update health rollback' {
     BeforeAll {
         $script:repositoryRoot = Split-Path -Parent $PSScriptRoot
         $script:updaterPath = Join-Path $script:repositoryRoot 'overlay/.service/nexroute-updater.ps1'

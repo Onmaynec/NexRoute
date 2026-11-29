@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param()
 
 Set-StrictMode -Version Latest
@@ -31,7 +31,7 @@ $required=@(
     'overlay/.service/next/nexroute-notifications.ps1','overlay/.service/next/nexroute-attestation-v2.ps1',
     'overlay/.service/next/nexroute-strategy-refresh.ps1','overlay/.service/next/nexroute-strategy-refresh-build.ps1','overlay/.service/next/nexroute-strategy-manifest.ps1',
     'native/NexRoute.Tray/Program.cs','native/NexRoute.Notifier/Program.cs','native/NexRoute.Dashboard/Program.cs','native/NexRoute.Validation/Program.cs',
-    'scripts/Build-Package.ps1','scripts/Build-Release.ps1','scripts/New-ValidationReport.ps1','scripts/NexRoute.Upstream.psm1',
+    'scripts/Test-PowerShellSourceEncoding.ps1','scripts/Build-Package.ps1','scripts/Build-Release.ps1','scripts/New-ValidationReport.ps1','scripts/NexRoute.Upstream.psm1',
     'scripts/Test-Package.ps1','scripts/Test-Release.ps1','scripts/Test-V06Desktop.ps1','scripts/Test-WindowsLaunchers.ps1',
     'scripts/Test-StrategyLab063Evidence.ps1','scripts/New-StrategyLabFieldEvidence.ps1','scripts/Test-StrategyLabFieldEvidence.ps1',
     'scripts/Test-GitHubActionsPinning.ps1','scripts/Test-Updater063MigrationEvidence.ps1',
@@ -62,6 +62,8 @@ Assert-True ($acceptance -match [regex]::Escape('NexRoute 0.7.3 — критер
 foreach ($asset in @('NexRoute-0.7.3-win-x64.zip','NexRoute-0.7.3-win-x64.zip.sha256','NexRoute-0.7.3-validation.json','NexRoute-0.7.3-validation.md')) {
     Assert-True ($releaseNotes -match [regex]::Escape($asset)) "Release notes document $asset"
 }
+
+& (Join-Path $root 'scripts/Test-PowerShellSourceEncoding.ps1') -Root $root
 
 $powerShellFiles=@(Get-ChildItem -LiteralPath $root -File -Recurse -Force -Include '*.ps1','*.psm1' | Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' })
 foreach ($file in $powerShellFiles) {

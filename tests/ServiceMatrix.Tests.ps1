@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 Describe 'NexRoute Service Matrix 0.2.3' {
     BeforeEach {

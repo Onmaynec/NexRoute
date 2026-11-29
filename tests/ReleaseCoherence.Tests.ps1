@@ -1,4 +1,4 @@
-Describe 'NexRoute 0.7.3 release coherence' {
+﻿Describe 'NexRoute 0.7.3 release coherence' {
     BeforeAll {
         $root=Split-Path -Parent $PSScriptRoot
         $script:version=(Get-Content -LiteralPath (Join-Path $root '.service/version.txt') -Raw -Encoding UTF8).Trim()

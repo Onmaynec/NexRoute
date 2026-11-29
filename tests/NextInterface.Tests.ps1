@@ -1,4 +1,4 @@
-Describe 'NexRoute 0.6.5 classic control node' {
+﻿Describe 'NexRoute 0.6.5 classic control node' {
     BeforeAll {
         $root=Split-Path -Parent $PSScriptRoot
         $common=Get-Content -LiteralPath (Join-Path $root 'overlay/.service/next/nexroute-common.ps1') -Raw

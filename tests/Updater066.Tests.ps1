@@ -1,4 +1,4 @@
-Describe 'NexRoute 0.6.6 updater migration from 0.6.5' {
+﻿Describe 'NexRoute 0.6.6 updater migration from 0.6.5' {
     BeforeAll {
         $script:repositoryRoot = Split-Path -Parent $PSScriptRoot
         $script:updaterPath = Join-Path $script:repositoryRoot 'overlay/.service/nexroute-updater.ps1'

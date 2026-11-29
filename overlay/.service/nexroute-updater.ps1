@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('Auto', 'Check', 'Install', 'Menu', 'Rollback', 'Status')]
     [string]$Mode = 'Menu',

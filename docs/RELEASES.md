@@ -50,6 +50,16 @@ Invoke-Pester -Path ./tests -CI -Output Detailed
 
 Release builder использует предварительно проверенный локальный archive. Имя файла без совпадающего digest и структуры недостаточно.
 
+## Локальная сборка из исходников на Windows
+
+Запускайте команды из корня репозитория, а не из `overlay`. Для готового ZIP с нативными контроллерами используйте **Build-Package.ps1**. PowerShell 7 рекомендуется; Windows PowerShell 5.1 также проверяется в CI.
+
+```bat
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Build-Package.ps1" -Version 0.7.3 -OutputDirectory ".\artifacts"
+```
+
+PowerShell-скрипты с не-ASCII символами должны сохраняться в UTF-8 с BOM. Без BOM Windows PowerShell 5.1 читает исходник в системной ANSI-кодировке, что может привести к ошибкам синтаксического анализа. Проверка `scripts/Test-PowerShellSourceEncoding.ps1` проверяет кодировку и синтаксис исходников.
+
 ## Online build через verified cache
 
 ```powershell

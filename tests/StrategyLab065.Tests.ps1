@@ -1,4 +1,4 @@
-Describe 'NexRoute 0.6.5 classic Strategy Lab' {
+﻿Describe 'NexRoute 0.6.5 classic Strategy Lab' {
     BeforeAll {
         $root=Split-Path -Parent $PSScriptRoot
         $script:lab=Get-Content -LiteralPath (Join-Path $root 'overlay/.service/next/nexroute-strategy-lab-classic.ps1') -Raw -Encoding UTF8

@@ -1,4 +1,4 @@
-Describe 'NexRoute active documentation coherence' {
+﻿Describe 'NexRoute active documentation coherence' {
     BeforeAll {
         $root = Split-Path -Parent $PSScriptRoot
         function Read-NrCurrentDoc {
