@@ -11,6 +11,8 @@
 
 [Website source](website/README.md) · [English](docs/README_EN.md) · [Сервисы](docs/SERVICES.md) · [Обновления](docs/UPDATES.md) · [Attestations](docs/ATTESTATIONS.md) · [Upstream](docs/UPSTREAM.md) · [Архитектура](docs/ARCHITECTURE.md) · [Сборка](docs/RELEASES.md) · [Strategy Manifest](docs/STRATEGY_MANIFEST.md)
 
+> **Запуск:** скачайте и полностью распакуйте ZIP из [GitHub Releases](https://github.com/Onmaynec/NexRoute/releases/latest), затем запустите `nexroute.bat` из распакованной папки. Каталог `overlay` — исходные файлы для сборки: в нём нет движка, версионированного runtime и стратегий.
+
 </div>
 
 > [!IMPORTANT]

@@ -25,6 +25,22 @@ try {
 
     Remove-Item -LiteralPath (Join-Path $testRoot 'utils\check_updates.enabled') -Force -ErrorAction SilentlyContinue
 
+    # The source overlay and incomplete extractions must fail before launching
+    # the updater, elevating privileges, or reporting a false running UI.
+    $incompleteRoot=Join-Path $testRoot 'incomplete source fixture'
+    New-Item -ItemType Directory -Path $incompleteRoot | Out-Null
+    foreach ($name in @('nexroute.bat','service.bat')) {
+        $launcher=Join-Path $incompleteRoot $name
+        Copy-Item -LiteralPath (Join-Path $testRoot $name) -Destination $launcher
+        $output=& $env:ComSpec /d /s /c ('call "{0}" --status' -f $launcher) 2>&1
+        $exitCode=$LASTEXITCODE
+        if ($exitCode -ne 2 -or ($output -join ' ') -notmatch 'Incomplete installation or source overlay') {
+            throw "Incomplete-layout launcher guard failed for $name (exit $exitCode). $output"
+        }
+    }
+    Remove-Item -LiteralPath $incompleteRoot -Recurse -Force
+
+
     $updaterCore = Join-Path $testRoot '.service\nexroute-updater.ps1'
     $updaterEntry = Join-Path $testRoot '.service\nexroute-updater-entry.ps1'
     foreach ($requiredUpdater in @($updaterCore,$updaterEntry)) {

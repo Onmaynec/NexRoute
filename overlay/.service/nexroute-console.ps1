@@ -22,6 +22,7 @@ foreach ($module in @(
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "NexRoute module is missing: $module" }
     . $path
 }
+Assert-NrInstallationLayout -RootPath $Root
 Initialize-NrEnvironment -RootPath $Root
 
 function Get-NrGameFilterConfig {

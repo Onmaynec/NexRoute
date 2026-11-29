@@ -113,6 +113,27 @@ function Get-NrRoot {
 }
 
 
+function Assert-NrInstallationLayout {
+    param([string]$RootPath)
+    $root=Get-NrRoot -Candidate $RootPath
+    $missing=@()
+    foreach ($relativePath in @('.service/version.txt','bin/winws.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $root $relativePath) -PathType Leaf)) {
+            $missing+= $relativePath
+        }
+    }
+    $strategies=@(Get-ChildItem -LiteralPath $root -File -Filter '*.bat' -ErrorAction SilentlyContinue | Where-Object {
+        $_.Name -notin @('service.bat','nexroute.bat') -and $_.Name -notlike 'nexroute-*'
+    })
+    if ($strategies.Count -eq 0) { $missing+='strategy BAT files' }
+    if ($missing.Count -gt 0) {
+        throw ("NR-LAYOUT-INCOMPLETE: $root; missing: " + ($missing -join ', ') + '. Распакуйте полный ZIP из GitHub Releases и запустите nexroute.bat вне overlay. Extract the complete release ZIP: https://github.com/Onmaynec/NexRoute/releases/latest')
+    }
+    $version=(Get-Content -LiteralPath (Join-Path $root '.service/version.txt') -Raw -Encoding UTF8).Trim()
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "NR-LAYOUT-INCOMPLETE: Invalid .service/version.txt in $root." }
+}
+
+
 function Initialize-NrEnvironment {
     param([string]$RootPath)
     $script:NrRoot = Get-NrRoot -Candidate $RootPath
@@ -262,7 +283,7 @@ function Write-NrHeader {
     Clear-Host
 
     $versionPath = Join-Path $script:NrService 'version.txt'
-    $version = if (Test-Path -LiteralPath $versionPath -PathType Leaf) { (Get-Content -LiteralPath $versionPath -Raw -Encoding UTF8).Trim() } else { '0.6.5' }
+    $version = if (Test-Path -LiteralPath $versionPath -PathType Leaf) { (Get-Content -LiteralPath $versionPath -Raw -Encoding UTF8).Trim() } else { 'unknown' }
     $baseline = '1.10.3'
     $manifestPath = Join-Path $script:NrService 'upstream-manifest.json'
     if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
