@@ -1,6 +1,10 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 for %%I in ("%~dp0.") do set "NEXROUTE_ROOT=%%~fI"
+
+rem The source overlay is not a runnable installation.
+if not exist "%NEXROUTE_ROOT%\.service\version.txt" goto :incomplete_package
+if not exist "%NEXROUTE_ROOT%\bin\winws.exe" goto :incomplete_package
 set "NEXROUTE_LEGACY=%NEXROUTE_ROOT%\.service\legacy-service.bat"
 set "NEXROUTE_CONSOLE=%NEXROUTE_ROOT%\.service\nexroute-console.ps1"
 set "NEXROUTE_EXIT_CODE=0"
@@ -58,3 +62,12 @@ set "NEXROUTE_EXIT_CODE=2"
 
 :exit
 endlocal & exit /b %NEXROUTE_EXIT_CODE%
+
+:incomplete_package
+echo [NexRoute] Incomplete installation or source overlay.
+echo [NexRoute] Root: "%NEXROUTE_ROOT%"
+echo [NexRoute] Missing .service\version.txt or bin\winws.exe.
+echo [NexRoute] Extract the complete ZIP from https://github.com/Onmaynec/NexRoute/releases/latest
+echo [NexRoute] Start nexroute.bat in the extracted folder, not in overlay.
+if "%~1"=="" pause
+endlocal & exit /b 2

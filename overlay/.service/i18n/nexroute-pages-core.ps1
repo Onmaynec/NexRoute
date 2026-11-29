@@ -1,5 +1,5 @@
 function Show-NexRouteMenu {
-    $version = Get-NexRouteEnvironmentValue -Name 'NEXROUTE_VERSION' -Fallback '0.2.2'
+    $version = Get-NexRouteEnvironmentValue -Name 'NEXROUTE_VERSION' -Fallback 'unknown'
     $game = Get-NexRouteEnvironmentValue -Name 'NEXROUTE_GAME_STATUS' -Fallback 'disabled'
     $ipset = Get-NexRouteEnvironmentValue -Name 'NEXROUTE_IPSET_STATUS' -Fallback 'none'
     $updates = Get-NexRouteEnvironmentValue -Name 'NEXROUTE_UPDATE_STATUS' -Fallback 'disabled'

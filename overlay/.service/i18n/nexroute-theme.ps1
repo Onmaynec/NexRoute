@@ -137,7 +137,7 @@ function Write-NexRouteHeader {
     try { $Host.UI.RawUI.WindowTitle = "NexRoute // $Title" } catch {}
     Write-NexRouteLogo
 
-    $version = Get-NexRouteEnvironmentValue -Name 'NEXROUTE_VERSION' -Fallback '0.6.5'
+    $version = Get-NexRouteEnvironmentValue -Name 'NEXROUTE_VERSION' -Fallback 'unknown'
     $baseline = Get-NexRouteEnvironmentValue -Name 'NEXROUTE_BASELINE' -Fallback '1.10.3'
     $strategy = Get-NexRouteEnvironmentValue -Name 'NEXROUTE_STRATEGY' -Fallback 'none'
     $strategy = ($strategy -replace '^(Current\s+)?Strategy\s*:\s*', '').Trim()
