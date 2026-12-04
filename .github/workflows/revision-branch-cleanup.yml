@@ -1,0 +1,90 @@
+name: Ревизия слитых веток
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/revision-branch-cleanup.yml']
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+concurrency:
+  group: revision-branch-cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Удалить только заранее проверенные ветки
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          skipped=0
+          deleted=0
+          while read -r branch expected; do
+            test "$branch" != main
+            git check-ref-format "refs/heads/$branch"
+            [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
+            ref="refs/heads/$branch"
+            current="$(git ls-remote --heads origin "$ref" | cut -f1)"
+            if [[ -z "$current" ]]; then
+              echo "Already absent: $branch"
+              continue
+            fi
+            if [[ "$current" != "$expected" ]] || ! git merge-base --is-ancestor "$expected" origin/main; then
+              echo "Skipped changed or non-ancestor branch: $branch"
+              skipped=$((skipped+1))
+              continue
+            fi
+            encoded="$(jq -rn --arg ref "$branch" '$ref|@uri')"
+            protected="$(gh api "/repos/$GITHUB_REPOSITORY/branches/$encoded" --jq .protected)"
+            heads="$(gh api -X GET "/repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "head=$GITHUB_REPOSITORY_OWNER:$branch" --jq length)"
+            bases="$(gh api -X GET "/repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "base=$branch" --jq length)"
+            active=0
+            for status in queued in_progress waiting pending requested; do
+              count="$(gh api -X GET "/repos/$GITHUB_REPOSITORY/actions/runs" -f "branch=$branch" -f "status=$status" --jq .total_count)"
+              active=$((active+count))
+            done
+            if [[ "$protected" != false || "$heads" != 0 || "$bases" != 0 || "$active" != 0 ]]; then
+              echo "Skipped protected/active branch: $branch"
+              skipped=$((skipped+1))
+              continue
+            fi
+            # Recheck the latest main and its tree, not the initial checkout.
+            git fetch origin main
+            if ! git merge-base --is-ancestor "$expected" origin/main; then
+              echo "Skipped: ancestry changed: $branch"
+              skipped=$((skipped+1))
+              continue
+            fi
+            if git grep -I -q -F "$branch" origin/main -- . ':!.github/workflows/revision-branch-cleanup.yml'; then
+              echo "Skipped reference in main: $branch"
+              skipped=$((skipped+1))
+              continue
+            else
+              test "$?" -eq 1
+            fi
+            git push --force-with-lease="$ref:$expected" origin ":$ref"
+            echo "Removed $branch ($expected); preserved by main"
+            deleted=$((deleted+1))
+          done <<'BRANCHES'
+          agent/nexroute-0.6.0-production-hardening 75ed3c9d3ab564e9d4f632c77f891b97b69040f8
+          agent/nexroute-0.6.2-hotfix e42123c1b7b0057800278c5c530fff47025125ff
+          agent/nexroute-0.6.3-release-trigger f305724f4118bf03087c7522a5d242dc6c5dbd11
+          agent/nexroute-0.6.3-strategy-refresh 929c85cc7012ecbbb05eaaa037e4625799ec1830
+          agent/nexroute-0.6.4-hardening b23b86315e7bc3a5f1a4927fe10ac4435756adfe
+          hotfix/nexroute-0.6.1-launchers fa77775224edfb7615ae83aa122ca30169cd00c0
+          noop-check 232e33132b4fefa4aedd24121782da2bc8eff3a5
+          release/0.2.3 c5934aa72e3469d2875fd15a397c68c584e11423
+          release/0.3.0 e7ca5ace7bf5aec0ebaa3a5438bdbc35cb657370
+          release/0.3.1 ad5410320cfd263649366f4d1257129b72d3e487
+          release/nexroute-0.6.4-flowseal-1.10.3 627271883420b6c4542dd98899de043a836db41e
+          release/nexroute-0.6.5-classic-ui e8496127cea4ab83cc2150bb16bdfbdbda42d263
+          BRANCHES
+          echo "Deleted: $deleted; skipped: $skipped"
+          test "$skipped" -eq 0
