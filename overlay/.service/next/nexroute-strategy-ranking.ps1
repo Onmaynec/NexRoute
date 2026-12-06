@@ -59,7 +59,7 @@ function Get-NrWilsonInterval090 {
     $den=1+$z2/$Measured
     $center=($p+$z2/(2*$Measured))/$den
     $margin=$z*[math]::Sqrt(($p*(1-$p)+$z2/(4*$Measured))/$Measured)/$den
-    return [pscustomobject]@{lowerPercent=[math]::Round(100*[math]::Max(0,$center-$margin),2);upperPercent=[math]::Round(100*[math]::Min(1,$center+$margin),2)}
+    return [pscustomobject]@{lowerPercent=[math]::Round(100*[math]::Max(0.0,$center-$margin),2);upperPercent=[math]::Round(100*[math]::Min(1.0,$center+$margin),2)}
 }
 
 function Get-NrLatencySpread090 {
