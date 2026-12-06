@@ -116,15 +116,17 @@ function Stop-NrOwnedRuntime073 {
     if (Get-Command Get-NrWorkerStates -ErrorAction SilentlyContinue) {
         $states=@(Get-NrWorkerStates -Root $Root)
         $expected=[IO.Path]::GetFullPath((Join-Path $Root 'bin/winws.exe'))
+        $failures=New-Object 'System.Collections.Generic.List[string]'
         foreach ($state in $states) {
-            if ($state.status -eq 'state-invalid') { throw 'A worker state is corrupt; inspect it before stopping the installation.' }
+            if ($state.status -eq 'state-invalid') { $failures.Add("Corrupt worker state: $($state.serviceId)"); continue }
             if ($state.status -eq 'stopped') { continue }
-            if (-not [string]::Equals([IO.Path]::GetFullPath([string]$state.executable),$expected,[StringComparison]::OrdinalIgnoreCase) -or (Get-NrWorkerProcessIdentity -State $state).status -notin @('verified','exited')) { throw 'Worker ownership could not be verified; refusing bulk runtime changes.' }
+            try {
+                if (-not [string]::Equals([IO.Path]::GetFullPath([string]$state.executable),$expected,[StringComparison]::OrdinalIgnoreCase) -or
+                    (Get-NrWorkerProcessIdentity -State $state).status -notin @('verified','exited')) { $failures.Add("Worker ownership unverified: $($state.serviceId)"); continue }
+                if (-not (Stop-NrServiceWorker -Root $Root -ServiceId $state.serviceId)) { $failures.Add("Worker ownership unverified: $($state.serviceId)") }
+            } catch { $failures.Add("Worker stop failed: $($state.serviceId)") }
         }
-        foreach ($state in $states) {
-            if ($state.status -eq 'stopped') { continue }
-            if (-not (Stop-NrServiceWorker -Root $Root -ServiceId $state.serviceId)) { throw "Worker '$($state.serviceId)' ownership could not be verified." }
-        }
+        if ($failures.Count) { throw ($failures -join '; ') }
     }
     Stop-NrOwnedLegacyServices073 -Root $Root -Remove:$Remove
     foreach ($identity in @(Get-NrOwnedEngineProcesses073 -Root $Root)) { Stop-NrOwnedEngineProcess073 -Identity $identity }
@@ -152,4 +154,25 @@ function Invoke-NrOwnedServiceAction073 {
             Start-Service -Name zapret -ErrorAction Stop
         }
     }
+}
+
+# Scheduled actions are installation-owned only when the executable, arguments
+# and working directory all match. A recognizable task name is not ownership.
+function Test-NrOwnedTask080 {
+    param($Task,[string]$Executable,[string]$Arguments,[string]$Root)
+    if (-not $Task -or @($Task.Actions).Count -ne 1) { return $false }
+    try {
+        $action=@($Task.Actions)[0]
+        return ([IO.Path]::GetFullPath([string]$action.Execute) -ieq [IO.Path]::GetFullPath($Executable) -and
+            [IO.Path]::GetFullPath([string]$action.WorkingDirectory) -ieq [IO.Path]::GetFullPath($Root) -and
+            [string]$action.Arguments -ceq $Arguments)
+    } catch { return $false }
+}
+
+function Get-NrInstallationTaskName080 {
+    param([string]$Root,[string]$Prefix)
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try { $key=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Root).TrimEnd([char[]]'\/').ToLowerInvariant()))).Replace('-','').Substring(0,16) }
+    finally { $sha.Dispose() }
+    return ($Prefix+' '+$key)
 }

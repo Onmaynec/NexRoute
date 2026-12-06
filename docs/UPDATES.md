@@ -1,4 +1,4 @@
-# 🔄 Безопасные обновления NexRoute 0.7.4
+# 🔄 Безопасные обновления NexRoute 0.8.0
 
 NexRoute использует stable-only updater с checksum, portable artifact-attestation verification, in-place replacement с журналом восстановления, post-update health policy и automatic rollback.
 
@@ -160,3 +160,7 @@ NexRoute-backups/<installation-id>/
 ## Trust boundary
 
 Checksum подтверждает целостность ZIP относительно checksum asset. Artifact attestation связывает четыре digests с repository workflow и source commit. Validation report показывает автоматические доказательства и ограничения. Эти механизмы не являются Windows Authenticode code signing отдельных binaries.
+
+## Переход 0.7.4 → 0.8.0
+
+Используйте updater 0.7.4 с проверкой четырёх аттестованных assets; перед запуском обновления завершите runtime, сохраните настройки и не переносите PID-файлы. Перестройте Service Matrix и повторите Strategy Lab. Старые отчёты остаются историей.

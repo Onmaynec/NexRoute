@@ -316,8 +316,8 @@ function Get-NexRoutePackageRoot {
         throw "Downloaded package contains $($strategies.Count) strategies, but its patch report requires $expectedStrategyCount."
     }
 
-    if ([version]$ExpectedVersion -eq [version]'0.7.4') {
-        if ($targetCount -ne 24) { throw 'NexRoute 0.7.4 requires 24 upstream patch targets.' }
+    if ($ExpectedVersion -in @('0.7.4','0.8.0')) {
+        if ($targetCount -ne 24) { throw 'This NexRoute version requires 24 upstream patch targets.' }
         . (Join-Path $PSScriptRoot 'next/nexroute-strategy-manifest.ps1')
         $manifest=Read-NrStrategyManifest -Path (Join-Path $packageRoot '.service/strategy-manifest.json') -PayloadRoot $packageRoot
         if (@($manifest.Catalog).Count -ne 21) { throw 'NexRoute strategy manifest is incomplete.' }

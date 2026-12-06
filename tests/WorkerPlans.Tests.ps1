@@ -29,12 +29,15 @@ start "zapret" /min "%BIN%winws.exe" --wf-tcp=80,443 --wf-udp=443 ^
         foreach ($name in @('strategy-a.bat','strategy-b.bat','strategy-c.bat')) {
             Set-Content -LiteralPath (Join-Path $script:fixture $name) -Value $batchTemplate -Encoding UTF8
         }
+        function Get-NrActiveNetworkKey { return "fixture-network" }
         [ordered]@{
-            schemaVersion=3
+            schemaVersion=4
+            createdUtc=[datetime]::UtcNow.ToString("o")
+            contextFingerprint=(Get-NrLabContextToken080 -Create)
             results=@(
-                [ordered]@{ strategy='strategy-c.bat'; score=97.5 }
-                [ordered]@{ strategy='strategy-b.bat'; score=88.0 }
-                [ordered]@{ strategy='strategy-a.bat'; score=70.0 }
+                [ordered]@{ strategy='strategy-c.bat'; rankingState='eligible'; score=97.5 }
+                [ordered]@{ strategy='strategy-b.bat'; rankingState='eligible'; score=88.0 }
+                [ordered]@{ strategy='strategy-a.bat'; rankingState='eligible'; score=70.0 }
             )
         } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $script:NrHistoryDir 'strategy-lab/20260803-000000.json') -Encoding UTF8
 

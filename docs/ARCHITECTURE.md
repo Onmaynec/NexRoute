@@ -1,4 +1,4 @@
-# Архитектура NexRoute 0.7.4 🏗️
+# Архитектура NexRoute 0.8.0 🏗️
 
 ## Принцип
 
@@ -297,3 +297,7 @@ Flowseal update requires a dedicated PR:
 6. run full behavioral and desktop gate;
 7. validate Windows 10/11 live scenarios separately;
 8. update changelog, release notes and limitations.
+
+## Runtime Architecture 0.8.0
+
+Supervisor делает сетевые пробы вне общего mutex и применяет переход под ним только при совпадении revision, PID и поколения. После трёх последовательных переключений worker переходит в failed; три успешных пробы сбрасывают счётчик. Ошибка регистрации запущенного процесса инициирует компенсирующую остановку.

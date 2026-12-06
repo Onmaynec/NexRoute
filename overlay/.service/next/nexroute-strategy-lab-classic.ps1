@@ -388,6 +388,7 @@ function Save-NrStrategyLabRun065 {
         rankingModel='critical-services-stability-v1'
         createdUtc=[DateTime]::UtcNow.ToString('o')
         network='redacted'
+        contextFingerprint=(Get-NrLabContextToken080 -Create)
         repeatCount=$RepeatCount
         minimumObservations=6
         probes=@('runtime','dns','tls','https','icmp','stream','hls','dpi-range')
