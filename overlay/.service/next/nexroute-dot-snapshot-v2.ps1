@@ -15,7 +15,9 @@ function Get-NrDnsAdapterSnapshot {
         $families=New-Object 'System.Collections.Generic.List[object]'
         $guid=''
         if (-not $AddressReader) {
-            $current=Get-NetAdapter -InterfaceIndex $index -ErrorAction Stop
+            $current=@(Get-NetAdapter -ErrorAction Stop | Where-Object { [int]$_.ifIndex -eq $index })
+            if ($current.Count -ne 1) { throw 'Cannot determine unique DNS adapter identity.' }
+            $current=$current[0]
             $guid=([guid]$current.InterfaceGuid).ToString('B')
         } elseif ($adapter.PSObject.Properties['InterfaceGuid']) { $guid=([guid]$adapter.InterfaceGuid).ToString('B') }
         foreach ($family in @('IPv4','IPv6')) {
@@ -55,7 +57,9 @@ function Restore-NrDnsAdapterSnapshot {
     if (-not $AddressSetter -and -not $FamilySetter) {
         foreach ($entry in $Snapshot) {
             if (-not $entry.PSObject.Properties['interfaceGuid'] -or -not $entry.interfaceGuid -or -not $entry.PSObject.Properties['families']) { throw 'DNS snapshot has no verified adapter identity or address family modes.' }
-            $current=Get-NetAdapter -InterfaceIndex ([int]$entry.interfaceIndex) -ErrorAction Stop
+            $current=@(Get-NetAdapter -ErrorAction Stop | Where-Object { [int]$_.ifIndex -eq [int]$entry.interfaceIndex })
+            if ($current.Count -ne 1) { throw 'Cannot determine unique DNS adapter identity.' }
+            $current=$current[0]
             if ([guid]$current.InterfaceGuid -ne [guid]$entry.interfaceGuid) { throw 'DNS adapter identity has changed; refusing restore.' }
             if (@($entry.families).Count -ne 2 -or @($entry.families | Where-Object { $_.mode -notin @('static','automatic') }).Count -gt 0) { throw 'DNS snapshot is incomplete.' }
         }

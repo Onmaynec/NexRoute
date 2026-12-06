@@ -34,7 +34,7 @@ Tampered checksum, missing asset, mutable URL, failed attestation или invalid
 
 ## Portable verifier
 
-Заранее установленный GitHub CLI не требуется. NexRoute использует pinned portable GitHub CLI archive с committed SHA-256.
+Заранее установленный GitHub CLI не требуется. Для обращения к GitHub attestation API может потребоваться действующая авторизация GitHub CLI; если проверка недоступна, установка отменяется. NexRoute использует pinned portable GitHub CLI archive с committed SHA-256.
 
 Verifier:
 
@@ -62,7 +62,7 @@ Validation Viewer доверяет report только когда receipt пом
 
 После verification updater под блокировкой текущей установки:
 
-1. принимает transaction handoff;
+1. проверяет сохранённые пользовательские данные;
 2. создаёт full backup;
 3. останавливает принадлежащие установке NexRoute/winws processes;
 4. записывает pending-update.json вне каталога установки;
@@ -152,7 +152,7 @@ Updater сохраняет:
 ## Резервные копии
 
 ```text
-NexRoute-backups/
+NexRoute-backups/<installation-id>/
 ```
 
 Хранятся последние четыре backup sets. Перед manual rollback создаётся safety copy текущей installation.

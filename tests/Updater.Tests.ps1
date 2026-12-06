@@ -193,7 +193,26 @@ Describe 'NexRoute secure updater' {
         (Get-Content -LiteralPath (Join-Path $script:installedRoot '.service/version.txt') -Raw).Trim() | Should -Be '0.3.1'
     }
 
-    It 'rejects a release archive with a mismatched checksum' {
+    It 'recovers an interrupted installation using an owned pending journal' {
+        $fixture=New-UpdaterReleaseFixture -Path (Join-Path $script:testRoot 'release')
+        $result=(& $script:updaterPath -Mode Install -Root $script:installedRoot -ReleaseMetadataPath $fixture.MetadataPath -AssetDirectory $fixture.AssetDirectory -Json | Select-Object -Last 1) | ConvertFrom-Json
+        $store=Split-Path $result.BackupPath
+        $manifest=Get-Content -LiteralPath ($result.BackupPath+'.json') -Raw | ConvertFrom-Json
+        $journal=Join-Path $store 'pending-update.json'
+        @{schemaVersion=1;installationId=$manifest.installationId;backupPath=$result.BackupPath;fromVersion='0.3.0';toVersion='0.3.1';wasRunning=$false;runtimeBefore=$null} | ConvertTo-Json | Set-Content -LiteralPath $journal -Encoding UTF8
+        & $script:updaterPath -Mode Status -Root $script:installedRoot -Json | Out-Null
+        Test-Path -LiteralPath $journal | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:installedRoot 'bin/winws.exe') | Should -BeFalse
+        (Get-Content -LiteralPath (Join-Path $script:installedRoot '.service/version.txt') -Raw).Trim() | Should -Be '0.3.0'
+    }
+
+    It 'rejects a structurally incomplete modern package before replacing files' {
+        $fixture=New-UpdaterReleaseFixture -Path (Join-Path $script:testRoot 'release') -Version '0.7.4'
+        { & $script:updaterPath -Mode Install -Root $script:installedRoot -ReleaseMetadataPath $fixture.MetadataPath -AssetDirectory $fixture.AssetDirectory } | Should -Throw '*Downloaded package is incomplete*'
+        (Get-Content -LiteralPath (Join-Path $script:installedRoot '.service/version.txt') -Raw).Trim() | Should -Be '0.3.0'
+    }
+
+    It 'rejects a release archive with a mismatched checksum'  {
         $fixture = New-UpdaterReleaseFixture -Path (Join-Path $script:testRoot 'release') -InvalidChecksum
         {
             & $script:updaterPath `

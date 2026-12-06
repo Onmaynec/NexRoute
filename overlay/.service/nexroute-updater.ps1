@@ -286,7 +286,8 @@ function Get-NexRoutePackageRoot {
         '.service/next/nexroute-ipv6-runtime-v2.ps1','.service/next/nexroute-ipv6-runtime-v2-fixes.ps1','.service/next/nexroute-family-probe.ps1',
         '.service/next/nexroute-media.ps1','.service/next/nexroute-strategy-lab-v2.ps1','.service/next/nexroute-strategy-lab-classic.ps1',
         '.service/next/nexroute-update-transaction.ps1','.service/next/nexroute-diagnostics-fixes.ps1','utils/test zapret.ps1',
-        '.service/next/nexroute-update-evidence-074.ps1','bin/WinDivert.dll','bin/WinDivert64.sys','bin/winws.exe'
+        '.service/next/nexroute-update-evidence-074.ps1','bin/WinDivert.dll','bin/WinDivert64.sys','bin/winws.exe',
+        'NexRoute.lnk','.service/nexroute.ico','.service/nexroute-ui.ps1','.service/nexroute-services.ps1','.service/services.json','.service/services-state.json','.service/i18n/ru.json','.service/i18n/en.json','.service/i18n/nexroute-theme.ps1','.service/i18n/nexroute-pages.ps1','.service/i18n/nexroute-services-ui.ps1','.service/language.txt','assets/nexroute-mark.svg','docs/SERVICES.md','NEXROUTE_BUILD_INFO.txt','.service/next/nexroute-dot-bootstrap.ps1','.service/next/nexroute-hotfix-062.ps1'
         )
     }
     foreach ($relativePath in $required) {
@@ -315,6 +316,14 @@ function Get-NexRoutePackageRoot {
         throw "Downloaded package contains $($strategies.Count) strategies, but its patch report requires $expectedStrategyCount."
     }
 
+    if ([version]$ExpectedVersion -eq [version]'0.7.4') {
+        if ($targetCount -ne 24) { throw 'NexRoute 0.7.4 requires 24 upstream patch targets.' }
+        . (Join-Path $PSScriptRoot 'next/nexroute-strategy-manifest.ps1')
+        $manifest=Read-NrStrategyManifest -Path (Join-Path $packageRoot '.service/strategy-manifest.json') -PayloadRoot $packageRoot
+        if (@($manifest.Catalog).Count -ne 21) { throw 'NexRoute strategy manifest is incomplete.' }
+        $serviceManifest=Get-Content -LiteralPath (Join-Path $packageRoot '.service/services.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ([int]$serviceManifest.schemaVersion -ne 2 -or @($serviceManifest.services).Count -ne 15 -or @($serviceManifest.services.id | Sort-Object -Unique).Count -ne 15) { throw 'NexRoute service manifest is incomplete.' }
+    }
     return $packageRoot
 }
 
