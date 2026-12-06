@@ -13,6 +13,11 @@ export const metadata = createMetadata(
 
 const fallback = [
   {
+    version: "0.7.4",
+    date: "2026-12-06",
+    summary: "Critical Safety Hotfix: обязательная аттестация обновлений, изоляция backup, журнал восстановления, проверка DNS process identity и cooldown.",
+  },
+  {
     version: "0.7.3",
     date: "2026-11-29",
     summary: "Изоляция управления процессами, отдельные ошибки отката и запуска, обновление конфигурации supervisor и воспроизводимая сборка сайта.",

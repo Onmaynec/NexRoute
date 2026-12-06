@@ -33,7 +33,7 @@ $required = @(
     '.service/next/nexroute-strategy-manifest.ps1','.service/next/nexroute-diagnostics-071.ps1','.service/next/nexroute-worker-ui-072.ps1',
     '.service/next/nexroute-diagnostics.ps1','.service/next/nexroute-management.ps1','.service/next/nexroute-update.ps1',
     '.service/next/nexroute-workers.ps1','.service/next/nexroute-worker-scopes-072.ps1','.service/next/nexroute-worker-plans.ps1','.service/next/nexroute-runtime-extensions.ps1',
-    '.service/next/nexroute-portable-verifier.ps1','.service/next/nexroute-attestation-v2.ps1',
+    '.service/next/nexroute-portable-verifier.ps1','.service/next/nexroute-attestation-v2.ps1','.service/next/nexroute-update-evidence-074.ps1',
     '.service/next/nexroute-dot.ps1','.service/next/nexroute-dot-snapshot-v2.ps1','.service/next/nexroute-tray-install.ps1',
     '.service/next/nexroute-media.ps1','.service/next/nexroute-strategy-lab-v2.ps1','.service/next/nexroute-strategy-lab-classic.ps1','.service/next/nexroute-update-transaction.ps1',
     '.service/services-state.json','.service/i18n/ru.json','.service/i18n/en.json',

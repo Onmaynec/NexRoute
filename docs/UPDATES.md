@@ -1,6 +1,6 @@
-# 🔄 Безопасные обновления NexRoute 0.7.3
+# 🔄 Безопасные обновления NexRoute 0.7.4
 
-NexRoute использует stable-only updater с checksum, portable artifact-attestation verification, detached replacement transaction, post-update health policy и automatic rollback.
+NexRoute использует stable-only updater с checksum, portable artifact-attestation verification, in-place replacement с журналом восстановления, post-update health policy и automatic rollback.
 
 ## Required release assets
 
@@ -13,7 +13,7 @@ NexRoute-X.Y.Z-validation.json
 NexRoute-X.Y.Z-validation.md
 ```
 
-Release отклоняется, если отсутствует хотя бы один asset, URL не указывает на immutable official GitHub Release path или tag/version не совпадают.
+Release отклоняется, если отсутствует хотя бы один asset, URL не указывает на official version-specific GitHub Release path или tag/version не совпадают.
 
 ## Verification flow
 
@@ -21,14 +21,14 @@ Release отклоняется, если отсутствует хотя бы о
 
 1. stable-only metadata validation;
 2. rejection draft/prerelease;
-3. exact asset-name and immutable URL validation;
+3. exact asset-name and official version-specific URL validation;
 4. download или controlled local copy четырёх assets;
 5. SHA-256 comparison checksum и ZIP;
 6. portable attestation verification каждого subject с repository/signer constraints;
 7. validation JSON schema check;
 8. product/version/status/check IDs consistency check;
 9. package extraction и structural verification;
-10. проверку 22 upstream-стратегий, 15 service profiles и 24 patch records.
+10. проверку обязательных файлов, количества 22 upstream-стратегий и 24 patch records.
 
 Tampered checksum, missing asset, mutable URL, failed attestation или invalid signed JSON завершают flow до установки.
 
@@ -58,30 +58,25 @@ Receipt содержит report SHA-256, repository, release version, verifier i
 
 Validation Viewer доверяет report только когда receipt помечен verified и `reportSha256` совпадает с текущим JSON. Простое копирование JSON не создаёт trusted state.
 
-## Detached update transaction
+## Update transaction
 
-После verification отдельный helper:
+После verification updater под блокировкой текущей установки:
 
 1. принимает transaction handoff;
 2. создаёт full backup;
-3. останавливает старые NexRoute/winws processes;
-4. извлекает verified package в staging;
+3. останавливает принадлежащие установке NexRoute/winws processes;
+4. записывает pending-update.json вне каталога установки;
 5. сохраняет user-managed state;
 6. заменяет locked files;
-7. запускает новую control node;
-8. проверяет general Internet и хотя бы один configured protected service;
-9. commits transaction только после health success.
+7. восстанавливает ранее запущенный runtime;
+8. выполняет post-update health check;
+9. записывает состояние и удаляет журнал только после успеха.
 
-Старая instance завершает работу только после принятого handoff.
+Это не атомарная замена всей директории. При прерывании после создания журнала следующий запуск updater восстанавливает проверенный backup. Не запускайте runtime вручную до восстановления.
 
 ## Automatic rollback
 
-Rollback запускается при:
-
-- download или checksum failure;
-- attestation verification failure;
-- invalid package structure;
-- extraction failure;
+Ошибки загрузки, checksum, attestation, структуры и extraction останавливают update до изменения файлов. После начала замены rollback запускается при:
 - file replacement failure;
 - невозможности запуска новой control node;
 - failed post-update health policy.
@@ -110,6 +105,10 @@ Rollback восстанавливает точный backup и запускае�
 ## Переход 0.7.2 → 0.7.3
 
 Перед обновлением закройте старый runtime и убедитесь, что другие установки winws не запущены: код 0.7.2 не содержит новых проверок принадлежности. С версии 0.7.3 updater и worker host разделяют блокировку изменения runtime; сбой отката регистрируется как `rollback-failed`, а сбой запуска восстановленной версии — как `launch-failed`.
+
+## Переход 0.7.3 → 0.7.4
+
+Старые updater не обеспечивают обязательную аттестацию. Для первого перехода остановите старый runtime, вручную проверьте четыре release assets и распакуйте новый релиз отдельно. Старые общие backups не импортируются автоматически — это преднамеренная защита от cross-installation rollback.
 
 ## Автоматический режим
 

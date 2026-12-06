@@ -190,6 +190,19 @@ $temporaryMetadata=$null
 try {
     $effectiveMetadata=$ReleaseMetadataPath
     $needsRelease=($Mode -in @('Auto','Check','Install','Menu'))
+    if ($Mode -eq 'Auto') {
+        $flag=Join-Path $Root 'utils/check_updates.enabled'
+        if (-not (Test-Path -LiteralPath $flag -PathType Leaf)) { $needsRelease=$false }
+        elseif (-not $Force) {
+            try {
+                $state=Get-Content -LiteralPath (Join-Path $Root '.service/update-state.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+                $due=[datetime]::MinValue
+                if ($state.nextCheckUtc -is [datetime]) { $due=$state.nextCheckUtc }
+                elseif (-not [datetime]::TryParse([string]$state.nextCheckUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$due)) { $due=[datetime]::MinValue }
+                if ($due.ToUniversalTime() -gt [datetime]::UtcNow) { $needsRelease=$false }
+            } catch { }
+        }
+    }
     if (-not $effectiveMetadata -and $needsRelease) {
         $latestVersion=Resolve-NrPublicLatestReleaseVersion
         $temporaryMetadata=New-NrFallbackReleaseMetadata -Version $latestVersion
