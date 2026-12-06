@@ -1,5 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'nexroute-observability-090.ps1')
 
 function Get-NrDefaultLanguage {
     try {
@@ -44,7 +45,7 @@ $script:NrTranslations = @{
         validateConfig='Validate configuration'; favoriteToggle='Toggle favorite'; lastWorking='Return to last working strategy';
         speed='Download speed'; jitter='Jitter'; packetLoss='Packet loss'; youtube='YouTube video readiness';
         discordVoice='Discord voice readiness'; telegramVoice='Telegram voice readiness';
-        exportStats='Export statistics'; charts='Stability charts'; hotkeys='Hotkeys'; accent='Accent color'; labPreflight='Preflight'; labRunAll='Test all strategies'; labRunSelected='Test selected strategies'; labRound='Round'; labChecks='Checks'; labPassed='Passed'; labFailed='Failed'; labWarnings='Warnings'; labElapsed='Elapsed'; labControl='Control'; labResult='Result'; labDpiFreeze='DPI freeze'; labDns='DNS'; labTls='TLS'; labHttp='HTTP'; labThroughput='Throughput'; labMedia='Media';
+        exportStats='Export statistics'; charts='Stability charts'; hotkeys='Hotkeys'; accent='Accent color'; labPreflight='Preflight'; labRunAll='Test all strategies'; labRunSelected='Test selected strategies'; labRound='Round'; labStale090='Historical evidence only: network, configuration or freshness changed. Run Strategy Lab again.'; labChecks='Checks'; labPassed='Passed'; labFailed='Failed'; labWarnings='Warnings'; labElapsed='Elapsed'; labControl='Control'; labResult='Result'; labDpiFreeze='DPI freeze'; labDns='DNS'; labTls='TLS'; labHttp='HTTP'; labThroughput='Throughput'; labMedia='Media';
         firstRun='First-run diagnostics'; ipv6='IPv6 support'; attestation='Verify GitHub attestation'; sha='Downloaded SHA-256';
         trayEnable='Enable tray controller'; trayDisable='Disable tray controller'; monitorEnable='Enable health monitor'; monitorDisable='Disable health monitor';
         theme='Theme'; interfaceMode='Interface mode'; language='Language';
@@ -91,7 +92,7 @@ $script:NrTranslations = @{
         validateConfig='Проверить конфигурацию'; favoriteToggle='Добавить или убрать из избранного'; lastWorking='Вернуться к последней рабочей стратегии';
         speed='Скорость загрузки'; jitter='Джиттер'; packetLoss='Потеря пакетов'; youtube='Готовность видеопотока YouTube';
         discordVoice='Готовность голосовой связи Discord'; telegramVoice='Готовность голосовой связи Telegram';
-        exportStats='Экспорт статистики'; charts='Графики стабильности'; hotkeys='Горячие клавиши'; accent='Акцентный цвет'; labPreflight='Предварительная проверка'; labRunAll='Проверить все стратегии'; labRunSelected='Проверить выбранные стратегии'; labRound='Раунд'; labChecks='Проверки'; labPassed='Пройдено'; labFailed='Ошибок'; labWarnings='Предупреждений'; labElapsed='Время'; labControl='Контроль'; labResult='Результат'; labDpiFreeze='DPI-зависание'; labDns='DNS'; labTls='TLS'; labHttp='HTTP'; labThroughput='Скорость'; labMedia='Медиа';
+        exportStats='Экспорт статистики'; charts='Графики стабильности'; hotkeys='Горячие клавиши'; accent='Акцентный цвет'; labPreflight='Предварительная проверка'; labRunAll='Проверить все стратегии'; labRunSelected='Проверить выбранные стратегии'; labRound='Раунд'; labStale090='Исторические данные: изменились сеть, конфигурация или срок актуальности. Повторите Strategy Lab.'; labChecks='Проверки'; labPassed='Пройдено'; labFailed='Ошибок'; labWarnings='Предупреждений'; labElapsed='Время'; labControl='Контроль'; labResult='Результат'; labDpiFreeze='DPI-зависание'; labDns='DNS'; labTls='TLS'; labHttp='HTTP'; labThroughput='Скорость'; labMedia='Медиа';
         firstRun='Диагностика первого запуска'; ipv6='Поддержка IPv6'; attestation='Проверить GitHub attestation'; sha='SHA-256 обновления';
         trayEnable='Включить управление из трея'; trayDisable='Отключить управление из трея'; monitorEnable='Включить мониторинг'; monitorDisable='Отключить мониторинг';
         theme='Тема'; interfaceMode='Режим интерфейса'; language='Язык';
@@ -234,7 +235,7 @@ function Write-NrLog {
     $entry = [ordered]@{ timestampUtc=[DateTime]::UtcNow.ToString('o'); level=$Level.ToUpperInvariant(); message=$Message }
     if ($Data) { $entry.data = $Data }
     $line = $entry | ConvertTo-Json -Depth 10 -Compress
-    Add-Content -LiteralPath (Join-Path $script:NrLogDir 'nexroute.jsonl') -Value $line -Encoding UTF8
+    try { Write-NrBoundedJsonLine090 -Path (Join-Path $script:NrLogDir 'nexroute.jsonl') -Line $line } catch { Write-Warning 'NexRoute local log could not be written.' }
 }
 
 

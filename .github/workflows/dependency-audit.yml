@@ -1,0 +1,35 @@
+name: Dependency audit
+on:
+  schedule:
+    - cron: '25 6 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'website/package.json'
+      - 'website/package-lock.json'
+      - '.github/workflows/dependency-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # actions/checkout v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # actions/setup-node v6.5.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Audit locked dependencies
+        working-directory: website
+        run: |
+          npm ci --no-audit --no-fund
+          npm audit --json > npm-audit.json || true
+          node -e 'const r=require("./npm-audit.json"); const v=r.metadata?.vulnerabilities; if(!v || !Number.isInteger(v.high) || !Number.isInteger(v.critical)){throw Error("Audit unavailable or malformed")} console.log(JSON.stringify(v)); if(v.high || v.critical) { console.log("::error::High or critical vulnerabilities require review"); process.exitCode=1; }'
+      - name: Preserve audit evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # actions/upload-artifact v7.0.1
+        with:
+          name: dependency-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: website/npm-audit.json
+          if-no-files-found: warn
+          retention-days: 30

@@ -2,6 +2,13 @@
 
 Все заметные изменения NexRoute документируются в этом файле. Версии используют Semantic Versioning.
 
+## 0.9.0 — Quality & Observability (2026-12-06)
+
+- Strategy Lab: пять раундов, фиксированные цели, проверка полного расписания HTTPS, интервалы Wilson и разброс latency; stale context не используется.
+- Управляемая JSONL-история: активный файл и три ротации по 4 MiB; до 30 отчётов Lab с бюджетом 64 MiB (последний сохранён даже если больше бюджета).
+- CycloneDX 1.5 file inventory внутри ZIP, контроль файлов после распаковки, регулярный npm audit; обновление Next.js 16.2.0 → 16.5.0 (исходный critical/high audit устранён).
+- Website: строгий комплект release assets, явный fallback и обновление Pages после release workflow.
+
 ## 0.8.0 — Runtime Architecture (2026-12-06)
 
 - Worker supervisor: максимум три последовательных failover, backoff, повтор неудачного старта, сброс после трёх успешных проверок.

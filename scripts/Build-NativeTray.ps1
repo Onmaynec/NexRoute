@@ -66,7 +66,7 @@ function Invoke-NrNativeCompile {
 }
 
 $tray=Invoke-NrNativeCompile -Source $source -AssemblyName 'NexRoute.Tray' -References @(
-    'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.ServiceProcess.dll'
+    'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.ServiceProcess.dll','System.Web.Extensions.dll'
 ) -AddTimerAlias
 $notifier=Invoke-NrNativeCompile -Source $notifierSource -AssemblyName 'NexRoute.Notifier' -References @(
     'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll'

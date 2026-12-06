@@ -22,6 +22,12 @@ $extractPath = [System.IO.Path]::GetFullPath($ExtractDirectory)
 if (Test-Path -LiteralPath $extractPath) { Remove-Item -LiteralPath $extractPath -Recurse -Force }
 New-Item -ItemType Directory -Path $extractPath -Force | Out-Null
 Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extractPath -Force
+$packageVersion=(Get-Content -LiteralPath (Join-Path $extractPath '.service/version.txt') -Raw).Trim()
+if ([version]($packageVersion -split '-')[0] -ge [version]'0.9.0') {
+    Import-Module (Join-Path $PSScriptRoot 'NexRoute.PackageInventory.psm1') -Force
+    $inventory=Test-NrPackageInventory090 -Root $extractPath -Version $packageVersion
+    Write-Host ("Verified package inventory: {0} components" -f $inventory.fileCount)
+}
 
 $required = @(
     'service.bat','nexroute.bat','nexroute-update.cmd','nexroute-tray.cmd','nexroute-tray-install.cmd','NexRoute.lnk','general.bat','utils/test zapret.ps1','bin/winws.exe',

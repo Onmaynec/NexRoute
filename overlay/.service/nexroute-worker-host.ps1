@@ -18,6 +18,10 @@ $Root=[IO.Path]::GetFullPath($Root)
 . (Join-Path $PSScriptRoot 'next/nexroute-runtime-safety.ps1')
 . (Join-Path $PSScriptRoot 'next/nexroute-worker-scopes-072.ps1')
 . (Join-Path $PSScriptRoot 'next/nexroute-family-probe.ps1')
+. (Join-Path $PSScriptRoot 'next/nexroute-common.ps1')
+. (Join-Path $PSScriptRoot 'next/nexroute-strategies.ps1')
+$script:NrRoot=$Root
+$script:NrService=Join-Path $Root '.service'
 if (-not $ConfigPath) { $ConfigPath=Join-Path $PSScriptRoot 'service-workers.json' }
 
 function Get-NrHostPropertyValue {
@@ -164,6 +168,9 @@ function Resolve-NrWorkerReplacement {
     $current=-1
     for ($index=0;$index -lt $strategies.Count;$index++) { if ([string]$strategies[$index].name -eq [string]$State.strategy) { $current=$index; break } }
     if ($strategies.Count -lt 2) { return $null }
+    if ([IO.Path]::GetFileName([string]$strategies[0].executable) -ieq 'winws.exe') {
+        if (-not (Test-NrWorkerEvidence090 -Root $script:NrRoot -Evidence (Get-NrHostPropertyValue $Configuration 'evidenceContext'))) { return $null }
+    }
     $next=($current+1) % $strategies.Count
     return New-NrWorkerPlanFromService -Service $service[0] -StrategyIndex $next
 }

@@ -54,44 +54,63 @@ function requestOptions(revalidate: number) {
   return { headers: headers(), next: { revalidate } };
 }
 
-function normalizeRelease(release: GitHubRelease): StableRelease {
-  const archive =
-    release.assets.find((asset) => /^NexRoute-\d+\.\d+\.\d+-win-x64\.zip$/.test(asset.name)) ?? null;
-  const checksum = archive
-    ? release.assets.find((asset) => asset.name === `${archive.name}.sha256`) ?? null
-    : null;
+function normalizeRelease(release: GitHubRelease): StableRelease | null {
+  if (!release || release.draft !== false || release.prerelease !== false ||
+      !/^v\d+\.\d+\.\d+$/.test(release.tag_name) || !Array.isArray(release.assets)) return null;
+  const version = release.tag_name.slice(1);
+  const expected = `NexRoute-${version}-win-x64.zip`;
+  const validAsset = (name: string) => {
+    const matches = release.assets.filter(asset => asset?.name === name);
+    if (matches.length !== 1) return null;
+    const asset = matches[0];
+    const expectedUrl = `${repositoryUrl}/releases/download/${release.tag_name}/${name}`;
+    return asset.browser_download_url === expectedUrl && Number.isSafeInteger(asset.size) && asset.size > 0 ? asset : null;
+  };
+  const archive = validAsset(expected);
+  const checksum = validAsset(`${expected}.sha256`);
+  // The release contract from 0.7.4 includes four assets. Older releases are
+  // retained in history but never offered as a current verified download.
+  const [major, minor, patch] = version.split(".").map(Number);
+  const modern = major > 0 || minor > 7 || (minor === 7 && patch >= 4);
+  const evidence = modern ? validAsset(`NexRoute-${version}-validation.json`) && validAsset(`NexRoute-${version}-validation.md`) : true;
   return {
     tagName: release.tag_name,
-    version: release.tag_name.replace(/^v/, ""),
+    version,
     name: release.name || release.tag_name,
     publishedAt: release.published_at,
-    htmlUrl: release.html_url,
+    htmlUrl: `${repositoryUrl}/releases/tag/${release.tag_name}`,
     body: release.body || "",
-    archive,
-    checksum,
+    archive: archive && checksum && evidence ? archive : null,
+    checksum: archive && checksum && evidence ? checksum : null,
   };
+}
+
+export function normalizeStableReleases(data: unknown, limit = 10): StableRelease[] {
+  if (!Array.isArray(data)) return [];
+  return data.map(normalizeRelease).filter((release): release is StableRelease => release !== null).slice(0, Math.max(0, limit));
 }
 
 export async function getStableReleases(limit = 10): Promise<StableRelease[]> {
   try {
     const response = await fetch(
-      `${API}/releases?per_page=${Math.max(limit, 10)}`,
+      `${API}/releases?per_page=${Math.min(100, Math.max(limit, 10))}`,
       requestOptions(900),
     );
     if (!response.ok) return [];
-    const data = (await response.json()) as GitHubRelease[];
-    return data
-      .filter((release) => !release.draft && !release.prerelease)
-      .slice(0, limit)
-      .map(normalizeRelease);
+    return normalizeStableReleases(await response.json(), limit);
   } catch {
     return [];
   }
 }
 
 export async function getLatestStableRelease(): Promise<StableRelease | null> {
-  const releases = await getStableReleases(1);
-  return releases[0] ?? null;
+  try {
+    const response = await fetch(`${API}/releases/latest`, requestOptions(900));
+    if (!response.ok) return null;
+    return normalizeRelease(await response.json());
+  } catch {
+    return null;
+  }
 }
 
 export async function getRepositoryStats(): Promise<RepositoryStats> {

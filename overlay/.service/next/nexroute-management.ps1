@@ -248,9 +248,8 @@ function Show-NrConfigurationManager {
 
 function Get-NrAvailabilityHistory {
     $path=Join-Path $script:NrHistoryDir 'availability.jsonl'
-    if (-not (Test-Path -LiteralPath $path)) { return @() }
     $items=New-Object 'System.Collections.Generic.List[object]'
-    foreach ($line in @(Get-Content -LiteralPath $path -Encoding UTF8 -Tail 5000)) { try { $items.Add(($line | ConvertFrom-Json)) } catch { } }
+    foreach ($line in @(Get-NrBoundedJsonLines090 -Path $path -Tail 5000)) { try { $items.Add(($line | ConvertFrom-Json)) } catch { } }
     return $items.ToArray()
 }
 

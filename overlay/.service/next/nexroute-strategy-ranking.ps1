@@ -51,6 +51,44 @@ function Test-NrScoredObservation071 {
     return (-not [bool]$diagnosticOnly)
 }
 
+# Descriptive binomial interval: repeated probes may be correlated.
+function Get-NrWilsonInterval090 {
+    param([int]$Passed,[int]$Measured)
+    if ($Measured -le 0 -or $Passed -lt 0 -or $Passed -gt $Measured) { return $null }
+    $z=1.95996398454; $p=$Passed/[double]$Measured; $z2=$z*$z
+    $den=1+$z2/$Measured
+    $center=($p+$z2/(2*$Measured))/$den
+    $margin=$z*[math]::Sqrt(($p*(1-$p)+$z2/(4*$Measured))/$Measured)/$den
+    return [pscustomobject]@{lowerPercent=[math]::Round(100*[math]::Max(0.0,$center-$margin),2);upperPercent=[math]::Round(100*[math]::Min(1.0,$center+$margin),2)}
+}
+
+function Get-NrLatencySpread090 {
+    param([object[]]$Observations)
+    $v=@($Observations | Where-Object { [bool](Get-NrObservationProperty064 $_ 'success') } | ForEach-Object { Get-NrObservationProperty064 $_ 'latencyMs' } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ } | Sort-Object)
+    if ($v.Count -eq 0) { return $null }
+    $mid=[int][math]::Floor($v.Count/2)
+    $median=if($v.Count % 2){$v[$mid]}else{($v[$mid-1]+$v[$mid])/2}
+    return [pscustomobject]@{count=$v.Count;medianMs=[math]::Round($median,3);minMs=$v[0];maxMs=$v[-1]}
+}
+
+function Test-NrCompleteSchedule090 {
+    param([object[]]$Known,[object[]]$ExpectedTargets,[int]$RepeatCount)
+    if ($RepeatCount -le 0 -or -not $ExpectedTargets -or $Known.Count -ne ($ExpectedTargets.Count*$RepeatCount)) { return $false }
+    $names=@($ExpectedTargets | ForEach-Object { [string]$_.name } | Sort-Object -Unique)
+    if ($names.Count -ne $ExpectedTargets.Count) { return $false }
+    foreach ($target in $ExpectedTargets) {
+        for ($round=1;$round -le $RepeatCount;$round++) {
+            $matching=@($Known | Where-Object {
+                [string](Get-NrObservationProperty064 $_ 'target') -eq [string]$target.name -and
+                [string](Get-NrObservationProperty064 $_ 'protocol') -eq 'HTTPS' -and
+                (Get-NrObservationProperty064 $_ 'round') -eq $round
+            })
+            if ($matching.Count -ne 1) { return $false }
+        }
+    }
+    return $true
+}
+
 function Get-NrStrategyRanking064 {
     [CmdletBinding()]
     param(
@@ -58,7 +96,9 @@ function Get-NrStrategyRanking064 {
         [object[]]$Candidates,
         [ValidateRange(1,1000)][int]$MinimumObservations = 6,
         [ValidateRange(2,10)][int]$MinimumObservationsPerCriticalTarget = 2,
-        [ValidateRange(2,10)][int]$MinimumControlObservations = 2
+        [ValidateRange(2,10)][int]$MinimumControlObservations = 2,
+        [object[]]$ExpectedTargets,
+        [ValidateRange(0,10)][int]$ExpectedRepeatCount=0
     )
 
     $evaluated = New-Object 'System.Collections.Generic.List[object]'
@@ -98,6 +138,8 @@ function Get-NrStrategyRanking064 {
                 measured = $targetObservations.Count
                 passed = $targetPassed
                 passRatePercent = [math]::Round(($targetPassed / [double]$targetObservations.Count) * 100, 3)
+                descriptiveWilson95 = Get-NrWilsonInterval090 $targetPassed $targetObservations.Count
+                latencySpread = Get-NrLatencySpread090 $targetObservations
             })
         }
 
@@ -140,6 +182,7 @@ function Get-NrStrategyRanking064 {
 
         $inconclusiveReasons = New-Object 'System.Collections.Generic.List[string]'
         if (-not $started) { $inconclusiveReasons.Add('strategy did not start') }
+        if ($ExpectedRepeatCount -gt 0 -and -not (Test-NrCompleteSchedule090 $known $ExpectedTargets $ExpectedRepeatCount)) { $inconclusiveReasons.Add('incomplete or duplicated HTTPS measurement schedule') }
         if ($unknownScoredCount -gt 0) { $inconclusiveReasons.Add("$unknownScoredCount HTTP probes returned no measurement") }
         if ($scoredObservations.Count -lt $MinimumObservations) { $inconclusiveReasons.Add("only $($scoredObservations.Count) measured non-control observations; need $MinimumObservations") }
         if ($criticalTargets.Count -eq 0) { $inconclusiveReasons.Add('no critical-service observations') }
@@ -181,7 +224,7 @@ function Get-NrStrategyRanking064 {
             youtubeVideoReady=[bool]$youtubeReady; discordVoiceReady=[bool]$discordReady; telegramVoiceReady=[bool]$telegramReady
             mediaEvidence=$(if($hls.Count -gt 0){'hls-segment'}else{'not-measured'})
             voiceEvidence='not-measured'
-            measurementModel='https-primary-071'
+            measurementModel='https-primary-071'; uncertaintyModel='wilson-descriptive-090'; criticalInterval=(Get-NrWilsonInterval090 -Passed (@($critical | Where-Object { [bool](Get-NrObservationProperty064 $_ 'success') }).Count) -Measured $critical.Count); latencySpread=(Get-NrLatencySpread090 $scoredObservations)
             diagnosticObservationCount=$diagnosticMeasured.Count; unknownObservationCount=$unknownCount; unknownScoredObservationCount=$unknownScoredCount
             targetPassRates=@($targetPassRates.ToArray()); protocolPassRates=@($protocolPassRates.ToArray())
             inconclusiveReason=$(if($eligible){$null}else{$inconclusiveReasons -join '; '}); recommendationReason=$null; observations=@($observations)
@@ -249,4 +292,4 @@ function Invoke-NrStrategyLab {
 }
 
 
-function Show-NrLabHistory {$dir=Join-Path $script:NrHistoryDir 'strategy-lab';$files=@(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue|Sort-Object LastWriteTimeUtc -Descending);if($files.Count-eq0){Show-NrMessage -Title (T 'labCompare') -Message (T 'noResults') -Color Yellow;return};$items=@($files|ForEach-Object{New-NrMenuItem -Id $_.FullName -Label $_.BaseName -Section (T 'history') -Status $_.LastWriteTime.ToString('g')});$choice=Invoke-NrMenu -Title (T 'labCompare') -Items $items -AllowEscape;if(-not$choice){return};$run=Get-Content -LiteralPath $choice -Raw -Encoding UTF8|ConvertFrom-Json;Write-NrHeader -Title (T 'labCompare');if($run.PSObject.Properties['rankingSchemaVersion']){foreach($result in @($run.results|Sort-Object rank)){if($result.rankingState-eq'eligible'){Write-Host ('  {0,-34} score={1,6:N2} critical={2,6:N1}% stability={3,6:N1}% observations={4}' -f $result.strategy,$result.score,$result.criticalAvailabilityPercent,$result.stabilityPercent,$result.observationCount) -ForegroundColor Gray;if($result.rank-eq1 -and $result.recommendationReason){Write-Host ('    WHY: '+$result.recommendationReason) -ForegroundColor DarkCyan}}else{Write-Host ('  {0,-34} INCONCLUSIVE: {1}' -f $result.strategy,$result.inconclusiveReason) -ForegroundColor Yellow}}}else{foreach($result in @($run.results|Sort-Object score -Descending)){Write-Host ('  {0,-38} score={1,6:N2} up={2,6:N1}% ping={3,7:N1}ms jitter={4,6:N1} loss={5,5:N1}%' -f $result.strategy,$result.score,$result.availabilityPercent,$result.averageHttpLatencyMs,$result.averageJitterMs,$result.averagePacketLossPercent) -ForegroundColor Gray}};Wait-NrKey}
+function Show-NrLabHistory {$dir=Join-Path $script:NrHistoryDir 'strategy-lab';$files=@(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue|Sort-Object LastWriteTimeUtc -Descending);if($files.Count-eq0){Show-NrMessage -Title (T 'labCompare') -Message (T 'noResults') -Color Yellow;return};$items=@($files|ForEach-Object{New-NrMenuItem -Id $_.FullName -Label $_.BaseName -Section (T 'history') -Status $_.LastWriteTime.ToString('g')});$choice=Invoke-NrMenu -Title (T 'labCompare') -Items $items -AllowEscape;if(-not$choice){return};$run=Get-Content -LiteralPath $choice -Raw -Encoding UTF8|ConvertFrom-Json;Write-NrHeader -Title (T 'labCompare');if(-not(Test-NrLabEvidenceCurrent080 -Run $run -ContextToken (Get-NrLabContextToken080))){Write-Host (T 'labStale090') -ForegroundColor Yellow};if($run.PSObject.Properties['rankingSchemaVersion']){foreach($result in @($run.results|Sort-Object rank)){if($result.rankingState-eq'eligible'){Write-Host ('  {0,-34} score={1,6:N2} critical={2,6:N1}% stability={3,6:N1}% observations={4}' -f $result.strategy,$result.score,$result.criticalAvailabilityPercent,$result.stabilityPercent,$result.observationCount) -ForegroundColor Gray;if($result.rank-eq1 -and $result.recommendationReason){Write-Host ('    WHY: '+$result.recommendationReason) -ForegroundColor DarkCyan}}else{Write-Host ('  {0,-34} INCONCLUSIVE: {1}' -f $result.strategy,$result.inconclusiveReason) -ForegroundColor Yellow}}}else{foreach($result in @($run.results|Sort-Object score -Descending)){Write-Host ('  {0,-38} score={1,6:N2} up={2,6:N1}% ping={3,7:N1}ms jitter={4,6:N1} loss={5,5:N1}%' -f $result.strategy,$result.score,$result.availabilityPercent,$result.averageHttpLatencyMs,$result.averageJitterMs,$result.averagePacketLossPercent) -ForegroundColor Gray}};Wait-NrKey}

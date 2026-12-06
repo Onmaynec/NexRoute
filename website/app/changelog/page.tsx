@@ -13,6 +13,11 @@ export const metadata = createMetadata(
 
 const fallback = [
   {
+    version: "0.9.0",
+    date: "2026-12-06",
+    summary: "Quality & Observability: повторяемые HTTPS-измерения, ограниченная история, состав ZIP и актуальные metadata.",
+  },
+  {
     version: "0.8.0",
     date: "2026-12-06",
     summary: "Runtime Architecture: bounded failover, восстановление после ошибки запуска, revision guard, изоляция состояния и проверка актуальности рекомендаций.",

@@ -6,6 +6,7 @@ $ErrorActionPreference='Stop'
 $next=Join-Path $PSScriptRoot 'next'
 . (Join-Path $next 'nexroute-common.ps1')
 . (Join-Path $next 'nexroute-strategies.ps1')
+. (Join-Path $next 'nexroute-worker-scopes-072.ps1')
 Initialize-NrEnvironment -RootPath $Root
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -29,17 +30,19 @@ $notify.Visible=$true
 $open.add_Click({ Start-Process -FilePath (Join-Path $script:NrRoot 'nexroute.bat') -WorkingDirectory $script:NrRoot | Out-Null })
 $toggle.add_Click({
     try {
-        if (Test-NrServiceRunning -Name zapret) {
+        $runtime=Get-NrRuntimeStatus090 -Root $script:NrRoot
+        if ($runtime.canStop) {
             Invoke-NrOwnedServiceAction073 -Root $script:NrRoot -Action Stop
             $notify.ShowBalloonTip(3000,'NexRoute','Service disabled',[Windows.Forms.ToolTipIcon]::Info)
-        } else {
+        } elseif ($runtime.canStart) {
             Invoke-NrOwnedServiceAction073 -Root $script:NrRoot -Action Start
             $notify.ShowBalloonTip(3000,'NexRoute','Service enabled',[Windows.Forms.ToolTipIcon]::Info)
         }
     } catch { $notify.ShowBalloonTip(4000,'NexRoute',$_.Exception.Message,[Windows.Forms.ToolTipIcon]::Error) }
 })
 $status.add_Click({
-    $text=('Strategy: {0}`nService: {1}`nNetwork: {2}' -f (Get-NrInstalledStrategy),$(if (Test-NrServiceRunning zapret) { 'RUNNING' } else { 'STOPPED' }),(Get-NrActiveNetworkKey))
+    $runtime=Get-NrRuntimeStatus090 -Root $script:NrRoot
+    $text=('Runtime: {0}; workers {1}/{2}; unhealthy {3}; legacy {4}' -f $runtime.mode,$runtime.workersRunning,$runtime.workersTotal,$runtime.workersUnhealthy,$runtime.legacyState)
     $notify.ShowBalloonTip(5000,'NexRoute',$text,[Windows.Forms.ToolTipIcon]::Info)
 })
 $update.add_Click({ Start-Process -FilePath (Join-Path $script:NrRoot 'nexroute.bat') -ArgumentList '--update' -WorkingDirectory $script:NrRoot | Out-Null })
@@ -49,9 +52,11 @@ $notify.add_DoubleClick({ Start-Process -FilePath (Join-Path $script:NrRoot 'nex
 $timer=New-Object Windows.Forms.Timer
 $timer.Interval=5000
 $timer.add_Tick({
-    $running=Test-NrServiceRunning -Name zapret
+    $runtime=Get-NrRuntimeStatus090 -Root $script:NrRoot
+    $running=$runtime.workersRunning -gt 0 -or $runtime.legacyState -eq 'running'
+    $toggle.Enabled=$runtime.canStart -or $runtime.canStop
     $notify.Icon=if ($running) { [Drawing.SystemIcons]::Shield } else { [Drawing.SystemIcons]::Warning }
-    $text='NexRoute | ' + $(if ($running) { 'RUNNING' } else { 'STOPPED' }) + ' | ' + (Get-NrInstalledStrategy)
+    $text='NexRoute | '+$runtime.mode+' | workers '+$runtime.workersRunning+'/'+$runtime.workersTotal+' | '+$runtime.legacyState
     $notify.Text=$text.Substring(0,[Math]::Min(63,$text.Length))
 })
 $timer.Start()

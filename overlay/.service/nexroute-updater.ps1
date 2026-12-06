@@ -316,13 +316,18 @@ function Get-NexRoutePackageRoot {
         throw "Downloaded package contains $($strategies.Count) strategies, but its patch report requires $expectedStrategyCount."
     }
 
-    if ($ExpectedVersion -in @('0.7.4','0.8.0')) {
+    if ($ExpectedVersion -in @('0.7.4','0.8.0','0.9.0')) {
         if ($targetCount -ne 24) { throw 'This NexRoute version requires 24 upstream patch targets.' }
         . (Join-Path $PSScriptRoot 'next/nexroute-strategy-manifest.ps1')
         $manifest=Read-NrStrategyManifest -Path (Join-Path $packageRoot '.service/strategy-manifest.json') -PayloadRoot $packageRoot
         if (@($manifest.Catalog).Count -ne 21) { throw 'NexRoute strategy manifest is incomplete.' }
         $serviceManifest=Get-Content -LiteralPath (Join-Path $packageRoot '.service/services.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         if ([int]$serviceManifest.schemaVersion -ne 2 -or @($serviceManifest.services).Count -ne 15 -or @($serviceManifest.services.id | Sort-Object -Unique).Count -ne 15) { throw 'NexRoute service manifest is incomplete.' }
+    }
+    if ($ExpectedVersion -eq '0.9.0') {
+        foreach($relativePath in @('.service/sbom.cdx.json','.service/next/nexroute-observability-090.ps1')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $packageRoot $relativePath) -PathType Leaf)) { throw "Incomplete 0.9.0 package: $relativePath" }
+        }
     }
     return $packageRoot
 }

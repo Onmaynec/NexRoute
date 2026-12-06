@@ -5,7 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
-using System.ServiceProcess;
+using System.Web.Script.Serialization;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -116,7 +116,22 @@ namespace NexRoute.Tray
         private readonly ToolStripMenuItem restartItem;
         private readonly Timer timer;
         private readonly HotkeyWindow hotkey;
-        private ServiceControllerStatus? lastStatus;
+        private string lastStatus;
+        private RuntimeSnapshot snapshot;
+        private int pending;
+        private DateTime requestedUtc;
+        public sealed class RuntimeSnapshot
+        {
+            public string mode { get; set; }
+            public string legacyState { get; set; }
+            public int schemaVersion { get; set; }
+            public int workersTotal { get; set; }
+            public int workersRunning { get; set; }
+            public int workersUnhealthy { get; set; }
+            public bool canStart { get; set; }
+            public bool canStop { get; set; }
+            public bool canRestart { get; set; }
+        }
         private bool disposed;
 
         internal TrayApplicationContext(string rootPath)
@@ -145,6 +160,7 @@ namespace NexRoute.Tray
 
             notifyIcon = new NotifyIcon();
             notifyIcon.ContextMenuStrip = menu;
+            var menuHandle = menu.Handle;
             notifyIcon.Icon = LoadIcon();
             notifyIcon.Text = "NexRoute";
             notifyIcon.Visible = true;
@@ -154,6 +170,7 @@ namespace NexRoute.Tray
             timer = new Timer();
             timer.Interval = 3000;
             timer.Tick += delegate { RefreshStatus(true); };
+            enableItem.Enabled = disableItem.Enabled = restartItem.Enabled = false;
             timer.Start();
             RefreshStatus(false);
             ShowNotification("NexRoute", "Native tray controller started. Ctrl+Alt+N toggles the service.", ToolTipIcon.Info);
@@ -173,46 +190,70 @@ namespace NexRoute.Tray
             return SystemIcons.Shield;
         }
 
-        private ServiceControllerStatus? GetServiceStatus()
+        // ServiceController alone cannot establish installation ownership.
+        private RuntimeSnapshot ReadRuntimeStatus()
         {
             try
             {
-                using (var controller = new ServiceController("zapret"))
+                string script = Path.Combine(root, ".service", "nexroute-runtime-action.ps1");
+                var start = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\" -Action Status");
+                start.WorkingDirectory = root;
+                start.UseShellExecute = false;
+                start.CreateNoWindow = true;
+                start.RedirectStandardOutput = true;
+                start.RedirectStandardError = true;
+                using (var child = Process.Start(start))
                 {
-                    return controller.Status;
+                    var output = child.StandardOutput.ReadToEndAsync();
+                    var errors = child.StandardError.ReadToEndAsync();
+                    if (!child.WaitForExit(4500))
+                    {
+                        try { child.Kill(); } catch { }
+                        return null;
+                    }
+                    if (child.ExitCode != 0 || !output.Wait(500)) return null;
+                    var value = new JavaScriptSerializer().Deserialize<RuntimeSnapshot>(output.Result);
+                    return value != null && value.schemaVersion == 1 ? value : null;
                 }
             }
-            catch
-            {
-                return null;
-            }
+            catch { return null; }
         }
 
         private void RefreshStatus(bool notifyChanges)
         {
-            ServiceControllerStatus? current = GetServiceStatus();
-            string label;
-            bool running = current.HasValue && current.Value == ServiceControllerStatus.Running;
-            if (!current.HasValue)
+            if (Interlocked.CompareExchange(ref pending, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
             {
-                label = "Service: not installed";
-            }
-            else
-            {
-                label = "Service: " + current.Value.ToString().ToUpperInvariant();
-            }
-            statusItem.Text = label;
-            enableItem.Enabled = !running;
-            disableItem.Enabled = running;
-            restartItem.Enabled = current.HasValue;
-            notifyIcon.Text = Truncate("NexRoute | " + (running ? "RUNNING" : current.HasValue ? current.Value.ToString().ToUpperInvariant() : "NOT INSTALLED"), 63);
-            notifyIcon.Icon = running ? SystemIcons.Shield : SystemIcons.Warning;
-
-            if (notifyChanges && lastStatus.HasValue && current.HasValue && lastStatus.Value != current.Value)
-            {
-                ShowNotification("NexRoute", "Service state changed: " + current.Value, running ? ToolTipIcon.Info : ToolTipIcon.Warning);
-            }
-            lastStatus = current;
+                var current = ReadRuntimeStatus();
+                // Marshal back to the WinForms thread via the menu.
+                try
+                {
+                    notifyIcon.ContextMenuStrip.BeginInvoke((MethodInvoker)delegate
+                    {
+                        try
+                        {
+                            if (disposed) return;
+                            snapshot = current;
+                            requestedUtc = DateTime.UtcNow;
+                            bool running = current != null && (current.workersRunning > 0 || current.legacyState == "running");
+                            string label = current == null ? "Runtime: UNKNOWN" :
+                                "Runtime: " + current.mode.ToUpperInvariant() + " | workers " + current.workersRunning + "/" + current.workersTotal +
+                                " | unhealthy " + current.workersUnhealthy + " | legacy " + current.legacyState;
+                            statusItem.Text = label;
+                            enableItem.Enabled = current != null && current.canStart;
+                            disableItem.Enabled = current != null && current.canStop;
+                            restartItem.Enabled = current != null && current.canRestart;
+                            notifyIcon.Text = Truncate("NexRoute | " + label, 63);
+                            notifyIcon.Icon = running && current.workersUnhealthy == 0 ? SystemIcons.Shield : SystemIcons.Warning;
+                            if (notifyChanges && lastStatus != null && label != lastStatus)
+                                ShowNotification("NexRoute", "Service state changed: " + label, running ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                            lastStatus = label;
+                        }
+                        finally { Interlocked.Exchange(ref pending, 0); }
+                    });
+                }
+                catch { Interlocked.Exchange(ref pending, 0); }
+            });
         }
 
         private static string Truncate(string value, int maximum)
@@ -223,15 +264,8 @@ namespace NexRoute.Tray
 
         private void ToggleService()
         {
-            ServiceControllerStatus? status = GetServiceStatus();
-            if (status.HasValue && status.Value == ServiceControllerStatus.Running)
-            {
-                RequestServiceAction("Stop");
-            }
-            else
-            {
-                RequestServiceAction("Start");
-            }
+            if (snapshot != null && snapshot.canStop) RequestServiceAction("Stop");
+            else if (snapshot != null && snapshot.canStart) RequestServiceAction("Start");
         }
 
         private void RequestServiceAction(string action)
@@ -240,6 +274,9 @@ namespace NexRoute.Tray
             {
                 if (action != "Start" && action != "Stop" && action != "Restart")
                     throw new ArgumentException("Unknown runtime action.");
+                if (snapshot == null || DateTime.UtcNow - requestedUtc > TimeSpan.FromSeconds(10) ||
+                    (action == "Start" && !snapshot.canStart) || (action == "Stop" && !snapshot.canStop) || (action == "Restart" && !snapshot.canRestart))
+                    throw new InvalidOperationException("Runtime status unavailable or action not permitted.");
                 string script = Path.Combine(root, ".service", "nexroute-runtime-action.ps1");
                 if (!File.Exists(script)) throw new FileNotFoundException("Runtime action entrypoint is missing.", script);
                 var start = new ProcessStartInfo();
@@ -249,6 +286,8 @@ namespace NexRoute.Tray
                 start.Verb = "runas";
                 start.WorkingDirectory = root;
                 Process.Start(start);
+                snapshot = null;
+                enableItem.Enabled = disableItem.Enabled = restartItem.Enabled = false;
                 ShowNotification("NexRoute", action + " request sent.", ToolTipIcon.Info);
             }
             catch (Exception exception)

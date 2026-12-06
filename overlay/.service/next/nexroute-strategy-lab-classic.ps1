@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Write-NrLabProgress065 {
@@ -44,7 +44,15 @@ function Get-NrLabControlTargets065 {
             kind='control'
         })
     }
-    return @($targets | Group-Object uri | ForEach-Object { $_.Group[0] })
+    $distinct=@($targets | Group-Object uri | ForEach-Object { $_.Group[0] })
+    $groups=@($distinct | Group-Object name)
+    foreach($group in $groups) {
+        $index=0
+        foreach($target in @($group.Group | Sort-Object uri)) {
+            $index++
+            [pscustomobject]@{name=$(if($group.Count -gt 1){$target.name+'#'+$index}else{$target.name});uri=$target.uri;host=$target.host;kind=$target.kind}
+        }
+    }
 }
 
 function Test-NrLabDns065 {
@@ -212,7 +220,8 @@ function Invoke-NrStrategyProbe065 {
         [Parameter(Mandatory)][System.IO.FileInfo]$Strategy,
         [ValidateRange(2,5)][int]$RepeatCount=3,
         [int]$StrategyIndex=1,
-        [int]$StrategyTotal=1
+        [int]$StrategyTotal=1,
+        [object[]]$Targets
     )
 
     $startedAt=[DateTime]::UtcNow
@@ -239,7 +248,7 @@ function Invoke-NrStrategyProbe065 {
             }
         }
 
-        $targets=@(Get-NrLabControlTargets065)
+        $targets=@(if($Targets){$Targets}else{Get-NrLabControlTargets065})
         for($round=1;$round -le $RepeatCount;$round++) {
             Write-Host ''
             Write-NrPanel -Title (('{0} {1}/{2}' -f (T 'labRound'),$round,$RepeatCount))
@@ -257,20 +266,21 @@ function Invoke-NrStrategyProbe065 {
             else { $warn++; Write-NrLabCheck065 -State 'WARN' -Label 'PING' -Details ('loss={0} jitter={1}' -f $loss,$jitter) }
 
             $targetIndex=0
-            foreach($target in $targets) {
+            for($offset=0;$offset -lt $targets.Count;$offset++) {
+                $target=$targets[($offset+$round-1)%$targets.Count]
                 $targetIndex++
                 $name=[string]$target.name
-                $host=[string]$target.host
+                $targetHost=[string]$target.host
                 $critical=[bool](Test-NrLabCriticalTarget065 -Target $target)
                 $control=([string]$target.kind -eq 'control')
 
-                $dns=Test-NrLabDns065 -HostName $host
+                $dns=Test-NrLabDns065 -HostName $targetHost
                 $observations.Add((New-NrLabObservation065 -Round $round -Target $name -Protocol 'DNS' -Critical $false -Control $false -Success ([bool]$dns.ok) -LatencyMs $dns.elapsedMs -PacketLossPercent $null -JitterMs $null -ThroughputMbps $null -Details ('families=' + ($dns.families -join ',') + '; records=' + @($dns.addresses).Count) -DiagnosticOnly $true))
                 if ($dns.ok) { $pass++; Write-NrLabCheck065 -State 'OK' -Label ('DNS ' + $name) -Details ('{0:N0} ms / {1} records' -f $dns.elapsedMs,@($dns.addresses).Count) }
                 else { $fail++; Write-NrLabCheck065 -State 'FAIL' -Label ('DNS ' + $name) -Details ([string]$dns.error) }
 
                 $tls=$null
-                try { $tls=Test-NrTlsTransportReadiness -HostName $host -Port 443 -TimeoutSeconds 8 } catch { }
+                try { $tls=Test-NrTlsTransportReadiness -HostName $targetHost -Port 443 -TimeoutSeconds 8 } catch { }
                 $tlsOk=($null -ne $tls -and [bool]$tls.ok)
                 $tlsLatency=if ($tls -and $tls.PSObject.Properties['elapsedMs']) { [double]$tls.elapsedMs } else { $null }
                 $observations.Add((New-NrLabObservation065 -Round $round -Target $name -Protocol 'TLS' -Critical $critical -Control $false -Success $(if ($tls) { [bool]$tls.ok } else { $null }) -LatencyMs $tlsLatency -PacketLossPercent $null -JitterMs $null -ThroughputMbps $null -Details $(if($tls){[string]$tls.protocol}else{'unavailable'}) -DiagnosticOnly $true))
@@ -330,7 +340,7 @@ function Invoke-NrStrategyProbe065 {
         } elseif ($dpi.ok) {
             $pass++
             Write-NrLabCheck065 -State 'OK' -Label (T 'labDpiFreeze') -Details ('range completed / {0} bytes / {1:N2}s' -f $dpi.bytes,$dpi.seconds)
-            $observations.Add((New-NrLabObservation065 -Round 0 -Target 'DpiRange' -Protocol 'DPI' -Critical $false -Control $false -Success $true -LatencyMs ($dpi.seconds*1000) -PacketLossPercent $null -JitterMs $null -ThroughputMbps $null -Details $dpi.status))
+            $observations.Add((New-NrLabObservation065 -Round 0 -Target 'DpiRange' -Protocol 'DPI' -Critical $false -Control $false -Success $true -LatencyMs ($dpi.seconds*1000) -PacketLossPercent $null -JitterMs $null -ThroughputMbps $null -Details $dpi.status -DiagnosticOnly $true))
         } else {
             $warn++
             Write-NrLabCheck065 -State 'WARN' -Label (T 'labDpiFreeze') -Details ('probe failed without 16-20 KB signature / bytes=' + $dpi.bytes)
@@ -377,10 +387,11 @@ function Invoke-NrStrategyProbe065 {
 }
 
 function Save-NrStrategyLabRun065 {
-    param([object[]]$Ranked,[int]$RepeatCount)
+    param([object[]]$Ranked,[int]$RepeatCount,[string]$ContextFingerprint,[bool]$ContextConsistent=$true)
+    if (-not $PSBoundParameters.ContainsKey('ContextFingerprint')) { $ContextFingerprint=Get-NrLabContextToken080 -Create }
     $dir=Join-Path $script:NrHistoryDir 'strategy-lab'
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    $stamp=[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
+    $stamp=[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)
     $document=[ordered]@{
         schemaVersion=4
         rankingSchemaVersion=1
@@ -388,7 +399,10 @@ function Save-NrStrategyLabRun065 {
         rankingModel='critical-services-stability-v1'
         createdUtc=[DateTime]::UtcNow.ToString('o')
         network='redacted'
-        contextFingerprint=(Get-NrLabContextToken080 -Create)
+        contextFingerprint=$ContextFingerprint
+        contextConsistent=$ContextConsistent
+        uncertaintyPolicy='Descriptive Wilson 95% interval assumes independent probes; correlation may widen actual uncertainty. Not used for ranking.'
+        measurementSchedule='Fixed targets; rotated target order per round'
         repeatCount=$RepeatCount
         minimumObservations=6
         probes=@('runtime','dns','tls','https','icmp','stream','hls','dpi-range')
@@ -401,13 +415,18 @@ function Save-NrStrategyLabRun065 {
     }
     $jsonPath=Join-Path $dir ($stamp+'.json')
     $csvPath=Join-Path $dir ($stamp+'.csv')
-    [IO.File]::WriteAllText($jsonPath,($document | ConvertTo-Json -Depth 35)+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
+    Invoke-NrDataLock090 -Path (Join-Path $dir 'report-retention') -Action {
+        $null=Assert-NrRegularPath090 $jsonPath
+        $null=Assert-NrRegularPath090 $csvPath
+        [IO.File]::WriteAllText($jsonPath,($document | ConvertTo-Json -Depth 35)+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
     $Ranked | Select-Object rank,strategy,rankingState,score,criticalAvailabilityPercent,secondaryAvailabilityPercent,controlAvailabilityPercent,availabilityPercent,stabilityPercent,telemetryScorePercent,observationCount,controlObservationCount,averageHttpLatencyMs,averagePacketLossPercent,averageJitterMs,peakDownloadMbps,recommendationReason,inconclusiveReason | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding UTF8
+        Remove-NrOldLabReports090 -Directory $dir
+    }
     return [pscustomobject]@{ json=$jsonPath; csv=$csvPath }
 }
 
 function Show-NrStrategyLabResults065 {
-    param([object[]]$Ranked)
+    param([object[]]$Ranked,[bool]$RecommendationAllowed=$true)
     Write-NrHeader -Title (T 'strategyLab')
     Write-NrPanel -Title 'RESULTS'
 
@@ -415,6 +434,7 @@ function Show-NrStrategyLabResults065 {
         if ($result.rankingState -eq 'eligible') {
             $color=if ([int]$result.rank -eq 1) { [ConsoleColor]::Green } else { [ConsoleColor]::Gray }
             Write-Host ('  {0,2}. {1,-30} SCORE {2,6:N2}  CRIT {3,6:N1}%  STAB {4,6:N1}%  OBS {5,3}' -f $result.rank,$result.strategy,$result.score,$result.criticalAvailabilityPercent,$result.stabilityPercent,$result.observationCount) -ForegroundColor $color
+            if ($result.PSObject.Properties['criticalInterval'] -and $result.criticalInterval) { Write-Host ('      Wilson 95%: {0:N1}–{1:N1}% (descriptive; probes may correlate)' -f $result.criticalInterval.lowerPercent,$result.criticalInterval.upperPercent) -ForegroundColor DarkGray }
             $rates=@($result.protocolPassRates | Sort-Object protocol | ForEach-Object { '{0}:{1:N0}%' -f $_.protocol,$_.passRatePercent })
             if ($rates.Count -gt 0) { Write-Host ('      ' + ($rates -join '  ')) -ForegroundColor DarkGray }
         } else {
@@ -424,7 +444,9 @@ function Show-NrStrategyLabResults065 {
     }
 
     $winner=@($Ranked | Where-Object { $_.rankingState -eq 'eligible' } | Sort-Object rank | Select-Object -First 1)
-    if ($winner.Count -gt 0) {
+    if (-not $RecommendationAllowed) {
+        Write-NrLabCheck065 -State 'WARN' -Label 'RECOMMENDATION' -Details (T 'labStale090')
+    } elseif ($winner.Count -gt 0) {
         Write-Host ''
         Write-NrPanel -Title 'RECOMMENDATION'
         Write-NrLabCheck065 -State 'OK' -Label $winner[0].strategy -Details ('score=' + $winner[0].score)
@@ -471,11 +493,13 @@ function Invoke-NrStrategyLab {
 
     $original=Get-NrInstalledStrategy
     $candidates=New-Object 'System.Collections.Generic.List[object]'
-    $repeatCount=3
+    $repeatCount=5
+    $targets=@(Get-NrLabControlTargets065)
+    $contextBefore=Get-NrLabContextToken080 -Create
     try {
         for($i=0;$i -lt $chosen.Count;$i++) {
             try {
-                $candidates.Add((Invoke-NrStrategyProbe065 -Strategy $chosen[$i] -RepeatCount $repeatCount -StrategyIndex ($i+1) -StrategyTotal $chosen.Count))
+                $candidates.Add((Invoke-NrStrategyProbe065 -Strategy $chosen[$i] -RepeatCount $repeatCount -StrategyIndex ($i+1) -StrategyTotal $chosen.Count -Targets $targets))
             } catch {
                 $candidates.Add([pscustomobject]@{ strategy=$chosen[$i].Name; started=$false; observations=@(); diagnostics=@(); passedChecks=0; failedChecks=1; warningChecks=0; probeError=$_.Exception.Message })
                 Write-NrLog -Level ERROR -Message 'Strategy Lab probe failed' -Data @{ strategy=$chosen[$i].Name; errorType=$_.Exception.GetType().Name }
@@ -496,9 +520,11 @@ function Invoke-NrStrategyLab {
         }
     }
 
-    $ranked=@(Get-NrStrategyRanking064 -Candidates $candidates.ToArray())
-    $paths=Save-NrStrategyLabRun065 -Ranked $ranked -RepeatCount $repeatCount
-    Show-NrStrategyLabResults065 -Ranked $ranked
+    $contextAfter=Get-NrLabContextToken080
+    $contextConsistent=[bool]($contextBefore -and $contextBefore -ceq $contextAfter)
+    $ranked=@(Get-NrStrategyRanking064 -Candidates $candidates.ToArray() -ExpectedTargets $targets -ExpectedRepeatCount $repeatCount)
+    $paths=Save-NrStrategyLabRun065 -Ranked $ranked -RepeatCount $repeatCount -ContextFingerprint $(if($contextConsistent){$contextBefore}else{''}) -ContextConsistent $contextConsistent
+    Show-NrStrategyLabResults065 -Ranked $ranked -RecommendationAllowed $contextConsistent
     Write-Host ''
     Write-Host ('  JSON: ' + $paths.json) -ForegroundColor DarkGray
     Write-Host ('  CSV : ' + $paths.csv) -ForegroundColor DarkGray

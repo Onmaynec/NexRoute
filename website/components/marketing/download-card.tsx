@@ -11,7 +11,7 @@ export function DownloadCard({ release }: { release: StableRelease | null }) {
       <div className="relative">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <StatusBadge status="success">Stable release</StatusBadge>
+            <StatusBadge status={release?.archive ? "success" : "warning"}>{release?.archive ? "Стабильный релиз" : "Комплект не подтверждён"}</StatusBadge>
             <h2 className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-white">
               {release ? `NexRoute ${release.version}` : "Последняя стабильная версия"}
             </h2>
@@ -45,7 +45,7 @@ export function DownloadCard({ release }: { release: StableRelease | null }) {
 
         <div className="mt-7 flex flex-col gap-3 sm:flex-row">
           <ButtonLink href={archiveUrl} external className="sm:min-w-56">
-            <Download className="size-4" /> Скачать для Windows
+            <Download className="size-4" /> {release?.archive ? "Скачать для Windows" : "Открыть актуальные Releases"}
           </ButtonLink>
           <ButtonLink href={release?.htmlUrl || "https://github.com/Onmaynec/NexRoute/releases"} external variant="secondary">
             <ExternalLink className="size-4" /> Посмотреть релиз на GitHub
