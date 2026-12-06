@@ -53,12 +53,26 @@ function Read-NrWorkerConfiguration {
             if ($probeFamily -and $strategyFamily -and $probeFamily -ne $strategyFamily) {
                 throw "Service '$id' probe family '$probeFamily' differs from strategy family '$strategyFamily'."
             }
+            $expected=Join-Path $Root 'bin/winws.exe'
+            if (Test-Path -LiteralPath $expected -PathType Leaf) {
+                $actual=Resolve-NrWorkerExecutable ([string]$strategy.executable)
+                if (-not [string]::Equals($actual,[IO.Path]::GetFullPath($expected),[StringComparison]::OrdinalIgnoreCase)) { throw "Worker strategy executable is outside the installation engine contract." }
+                foreach ($path in @($Root,(Join-Path $Root 'bin'),$actual)) {
+                    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Worker engine path is a reparse point.' }
+                }
+            }
             # Only strictly scoped winws plans may run: accepting a broad
             # user-edited worker config would silently intercept other services.
             if ([IO.Path]::GetFileName([string]$strategy.executable) -ieq 'winws.exe') {
                 if (-not $service.filterFiles) { throw "Worker '$id' has no scoped filter file metadata." }
                 $hostPath=[string]$service.filterFiles.hostlist
                 $ipsetPath=[string]$service.filterFiles.ipset
+                foreach ($list in @(@{actual=$hostPath;expected=(Join-Path $Root ("lists/list-service-"+$id+".txt"))},@{actual=$ipsetPath;expected=(Join-Path $Root ("lists/ipset-service-"+$id+".txt"))})) {
+                    if ([IO.Path]::GetFullPath($list.actual) -ine [IO.Path]::GetFullPath($list.expected)) { throw "Worker '$id' filter file is outside its assigned scope." }
+                    foreach ($path in @((Join-Path $Root "lists"),$list.actual)) {
+                        if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Worker filter path is a reparse point: $path" }
+                    }
+                }
                 if (-not (Test-Path -LiteralPath $hostPath -PathType Leaf) -or -not (Test-Path -LiteralPath $ipsetPath -PathType Leaf)) {
                     throw "Worker '$id' has missing filter file(s)."
                 }
@@ -76,6 +90,12 @@ function Read-NrWorkerConfiguration {
     }
     $initial=@(Get-NrInitialWorkerPlans -Configuration $document)
     Assert-NrWorkerFilterIsolation -Plans $initial | Out-Null
+    if (@($initial | Where-Object { [IO.Path]::GetFileName($_.executable) -ieq 'winws.exe' }).Count -gt 0) {
+        $scope=Get-NrWorkerScopeReport072 -Configuration $document
+        $policy=[string](Get-NrHostPropertyValue -Object $document -Name 'scopePolicy' -Default 'block')
+        if ($policy -notin @('block','warn')) { throw 'Unsupported worker scope policy.' }
+        if ($Mode -notin @('StopService','Inspect') -and $scope.overlapPairs -gt 0 -and $policy -eq 'block') { throw 'Service Matrix has overlapping filters; resolve conflicts before starting workers.' }
+    }
     return $document
 }
 
@@ -114,7 +134,7 @@ function Test-NrServiceProbe {
     param([Parameter(Mandatory)][object]$Service)
     $uri=[Uri][string]$Service.probe.uri
     $timeoutValue=Get-NrHostPropertyValue -Object $Service.probe -Name 'timeoutSeconds' -Default 8
-    $timeout=if ($timeoutValue) { [int]$timeoutValue } else { 8 }
+    $timeout=if ($timeoutValue) { [Math]::Min(15,[Math]::Max(1,[int]$timeoutValue)) } else { 8 }
     $family=([string](Get-NrHostPropertyValue -Object $Service.probe -Name 'addressFamily' -Default '')).ToLowerInvariant()
     try {
         if ($family -in @('ipv4','ipv6')) {
@@ -159,7 +179,7 @@ function Invoke-NrHostCycle {
         return [bool](& $probeFunction -Service $service[0])
     }.GetNewClosure()
     $replacement={ param($state) & $replacementFunction -State $state -Configuration $Configuration }.GetNewClosure()
-    return @(Invoke-NrWorkerSupervisorCycle -Root $Root -Probe $probe -ResolveReplacement $replacement -FailureThreshold $FailureThreshold -CooldownSeconds $CooldownSeconds)
+    return @(Invoke-NrWorkerSupervisorCycle -Root $Root -Probe $probe -ResolveReplacement $replacement -FailureThreshold $FailureThreshold -CooldownSeconds $CooldownSeconds -LockTransitions)
 }
 
 function Invoke-NrHostOperationLock072 {
@@ -248,7 +268,7 @@ switch ($Mode) {
     }
     'Status' { $result=@(Get-NrWorkerStates -Root $Root) }
     'Inspect' { $result=Get-NrWorkerRuntimeReport072 -Root $Root -Configuration $configuration }
-    'Once' { $result=@(Invoke-NrHostOperationLock072 -Action { Invoke-NrHostCycle -Configuration $configuration }) }
+    'Once' { $result=@(Invoke-NrHostCycle -Configuration $configuration) }
     'Supervise' {
         # One supervisor per installation, including a second AtLogOn task
         # or an accidentally started extra terminal.
@@ -265,10 +285,8 @@ switch ($Mode) {
             if (-not $owns) { Write-Warning 'NexRoute worker supervisor is already active for this installation.'; return }
             while ($true) {
                 try {
-                    $events=@(Invoke-NrHostOperationLock072 -Action {
-                        $fresh=Read-NrWorkerConfiguration
-                        Invoke-NrHostCycle -Configuration $fresh
-                    })
+                    $fresh=Read-NrWorkerConfiguration
+                    $events=@(Invoke-NrHostCycle -Configuration $fresh)
                 } catch {
                     Write-Warning ('Worker cycle skipped: '+$_.Exception.Message)
                     $events=@()
@@ -276,7 +294,7 @@ switch ($Mode) {
                 foreach ($event in $events) {
                     if ($event.action -eq 'failover') {
                         Write-Host ("Failover {0}: {1} -> {2} (PID {3}; cooldown {4}s)" -f $event.serviceId,$event.oldStrategy,$event.newStrategy,$event.newPid,$event.cooldownSeconds) -ForegroundColor Yellow
-                    } elseif ($event.action -in @('identity-unverified','restart-failed','stopped-no-replacement')) {
+                    } elseif ($event.action -in @('identity-unverified','restart-failed','stopped-no-replacement','failover-limit','transition-failed')) {
                         Write-Warning ("Worker {0}: {1} (requires review)" -f $event.serviceId,$event.action)
                     }
                 }

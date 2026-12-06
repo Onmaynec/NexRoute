@@ -1,4 +1,4 @@
-# Сборка и публикация NexRoute 0.7.4 📦
+# Сборка и публикация NexRoute 0.8.0 📦
 
 ## Политика
 
@@ -6,7 +6,7 @@
 
 Release собирается заново из `main` и считается готовым только после прохождения automated acceptance gate. Hardware- и ISP-dependent возможности не превращаются в `passed` без реального evidence: они остаются `experimental` или `unsupported` в signed validation report.
 
-Критерии версии: [RELEASE_0.7.4_ACCEPTANCE.md](RELEASE_0.7.4_ACCEPTANCE.md).
+Критерии версии: [RELEASE_0.8.0_ACCEPTANCE.md](RELEASE_0.8.0_ACCEPTANCE.md).
 
 ## Каноническая версия
 
@@ -16,11 +16,11 @@ Release собирается заново из `main` и считается го
 .service/version.txt
 ```
 
-Для 0.7.4 это значение обязано совпадать с:
+Для 0.8.0 это значение обязано совпадать с:
 
 - `website/package.json`;
 - README и CHANGELOG;
-- release notes `v0.7.4.md`;
+- release notes `v0.8.0.md`;
 - smoke artifact names;
 - package `.service/version.txt`;
 - validation report `version`.
@@ -55,7 +55,7 @@ Release builder использует предварительно провере
 Запускайте команды из корня репозитория, а не из `overlay`. Для готового ZIP с нативными контроллерами используйте **Build-Package.ps1**. PowerShell 7 рекомендуется; Windows PowerShell 5.1 также проверяется в CI.
 
 ```bat
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Build-Package.ps1" -Version 0.7.4 -OutputDirectory ".\artifacts"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Build-Package.ps1" -Version 0.8.0 -OutputDirectory ".\artifacts"
 ```
 
 PowerShell-скрипты с не-ASCII символами должны сохраняться в UTF-8 с BOM. Без BOM Windows PowerShell 5.1 читает исходник в системной ANSI-кодировке, что может привести к ошибкам синтаксического анализа. Проверка `scripts/Test-PowerShellSourceEncoding.ps1` проверяет кодировку и синтаксис исходников.
@@ -64,7 +64,7 @@ PowerShell-скрипты с не-ASCII символами должны сохр
 
 ```powershell
 pwsh ./scripts/Build-Release.ps1 `
-  -Version 0.7.4 `
+  -Version 0.8.0 `
   -OutputDirectory ./artifacts `
   -UpstreamCachePath ./cache/zapret-discord-youtube-1.10.3.zip
 
@@ -91,7 +91,7 @@ Package build компилирует системным .NET Framework compiler:
 
 ```powershell
 pwsh ./scripts/Build-Release.ps1 `
-  -Version 0.7.4 `
+  -Version 0.8.0 `
   -OutputDirectory ./artifacts-offline `
   -UpstreamArchive ./cache/zapret-discord-youtube-1.10.3.zip
 
@@ -164,8 +164,8 @@ Patch report содержит ровно 24 target-а:
 После package verification workflow создаёт:
 
 ```text
-NexRoute-0.7.4-validation.json
-NexRoute-0.7.4-validation.md
+NexRoute-0.8.0-validation.json
+NexRoute-0.8.0-validation.md
 ```
 
 JSON schema v1 содержит:
@@ -184,10 +184,10 @@ Failed required check блокирует publication.
 Финальный Release содержит четыре связанных файла:
 
 ```text
-NexRoute-0.7.4-win-x64.zip
-NexRoute-0.7.4-win-x64.zip.sha256
-NexRoute-0.7.4-validation.json
-NexRoute-0.7.4-validation.md
+NexRoute-0.8.0-win-x64.zip
+NexRoute-0.8.0-win-x64.zip.sha256
+NexRoute-0.8.0-validation.json
+NexRoute-0.8.0-validation.md
 ```
 
 Все четыре subjects входят в одну GitHub artifact attestation. Workflow проверяет каждую attestation до `gh release create`.
@@ -228,7 +228,7 @@ Release workflow из `main` дополнительно:
 
 ## Release checklist ✅
 
-- [ ] repository version равен 0.7.4 во всех canonical surfaces
+- [ ] repository version равен 0.8.0 во всех canonical surfaces
 - [ ] PowerShell AST parsing проходит
 - [ ] все Pester acceptance tests проходят
 - [ ] website typecheck и build проходят

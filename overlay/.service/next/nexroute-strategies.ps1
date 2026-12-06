@@ -27,19 +27,65 @@ function Save-NrStrategyHistory {
     Write-NrLog -Level INFO -Message ('Strategy history: ' + $Action) -Data @{ strategy=$Strategy }
 }
 
+function Get-NrLabContextToken080 {
+    param([switch]$Create)
+    if (-not (Get-Command Get-NrActiveNetworkKey -ErrorAction SilentlyContinue)) { return '' }
+    $network=Get-NrActiveNetworkKey
+    if (-not $network -or $network -eq 'unknown') { return '' }
+    $keyPath=Join-Path $script:NrService 'lab-context-key'
+    if (-not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+        if (-not $Create) { return '' }
+        $bytes=New-Object byte[] 32
+        $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        try {
+            $stream=[IO.File]::Open($keyPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try { $stream.Write($bytes,0,$bytes.Length) } finally { $stream.Dispose() }
+        } catch { if (-not (Test-Path -LiteralPath $keyPath -PathType Leaf)) { throw } }
+    }
+    try {
+        if ((Get-Item -LiteralPath $keyPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return '' }
+        $key=[IO.File]::ReadAllBytes($keyPath)
+        if ($key.Length -ne 32) { return '' }
+        $parts=@($network)
+        foreach ($file in @(Get-NrStrategies)) { $parts+=($file.Name+':'+(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) }
+        $versionPath=Join-Path $script:NrService 'version.txt'
+        if (Test-Path -LiteralPath $versionPath -PathType Leaf) { $parts+=(Get-Content -LiteralPath $versionPath -Raw) }
+        $hmac=[Security.Cryptography.HMACSHA256]::new($key)
+        try { return [BitConverter]::ToString($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes(($parts -join "\`n")))).Replace('-','').ToLowerInvariant() }
+        finally { $hmac.Dispose() }
+    } catch { return '' }
+}
+
+function Test-NrLabEvidenceCurrent080 {
+    param($Run,[string]$ContextToken,[datetime]$Now=[datetime]::UtcNow)
+    if (-not $Run -or -not $ContextToken -or -not $Run.PSObject.Properties['contextFingerprint'] -or -not $Run.PSObject.Properties['createdUtc']) { return $false }
+    if ([string]$Run.contextFingerprint -cne $ContextToken) { return $false }
+    try { $created=[datetime]$Run.createdUtc; $age=$Now.ToUniversalTime()-$created.ToUniversalTime() }
+    catch { return $false }
+    return ($age.TotalHours -ge 0 -and $age.TotalHours -le 24)
+}
+
 function Get-NrLatestLabRun {
+    param([switch]$ForRecommendation)
     $dir = Join-Path $script:NrHistoryDir 'strategy-lab'
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $null }
     $file = Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
     if (-not $file) { return $null }
-    try { return Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $null }
+    try {
+        $run=Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($ForRecommendation -and -not (Test-NrLabEvidenceCurrent080 -Run $run -ContextToken (Get-NrLabContextToken080))) { return $null }
+        return $run
+    } catch { return $null }
 }
 
 function Get-NrStrategyScoreMap {
-    $map = @{}
-    $run = Get-NrLatestLabRun
+    $map=@{}
+    $run=Get-NrLatestLabRun -ForRecommendation
     if ($run -and $run.results) {
-        foreach ($result in @($run.results)) { $map[[string]$result.strategy] = [double]$result.score }
+        foreach ($result in @($run.results)) {
+            if ($result.PSObject.Properties['rankingState'] -and $result.rankingState -eq 'eligible' -and $null -ne $result.score) { $map[[string]$result.strategy]=[double]$result.score }
+        }
     }
     return $map
 }
@@ -340,12 +386,12 @@ function Invoke-NrStrategyLab {
 }
 
 function Install-NrBestStrategy {
-    $run=Get-NrLatestLabRun
+    $run=Get-NrLatestLabRun -ForRecommendation
     if (-not $run -or -not $run.results -or @($run.results).Count -eq 0) {
         Show-NrMessage -Title (T 'autoBest') -Message (T 'noResults') -Color Yellow
         return
     }
-    $best=@($run.results | Sort-Object score -Descending | Where-Object { $_.score -gt 0 } | Select-Object -First 1)
+    $best=@($run.results | Sort-Object score -Descending | Where-Object { $_.PSObject.Properties['rankingState'] -and $_.rankingState -eq 'eligible' -and $null -ne $_.score } | Select-Object -First 1)
     if ($best.Count -eq 0) { Show-NrMessage -Title (T 'autoBest') -Message (T 'noResults') -Color Yellow; return }
     $strategy=Get-NrStrategies | Where-Object { $_.Name -eq [string]$best[0].strategy } | Select-Object -First 1
     if (-not $strategy) { throw 'The recommended strategy file is missing.' }

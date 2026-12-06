@@ -59,16 +59,15 @@ function Get-NrWorkerStrategyCandidates {
     }.GetNewClosure()
     & $addCandidate $lookup[$selectedKey]
 
-    $run=Get-NrLatestLabRun
+    $run=Get-NrLatestLabRun -ForRecommendation
     if ($run -and $run.results) {
         foreach ($result in @($run.results | Sort-Object score -Descending)) {
-            # New rankings with INCONCLUSIVE cannot authorize failover.
-            # Legacy results are accepted only if they contain a positive numeric score.
+            # Only eligible, current evidence can authorize failover.
             $stateProperty=$result.PSObject.Properties['rankingState']
             $scoreProperty=$result.PSObject.Properties['score']
             if ($stateProperty) {
                 if ([string]$stateProperty.Value -ne 'eligible' -or -not $scoreProperty -or $null -eq $scoreProperty.Value) { continue }
-            } elseif (-not $scoreProperty -or $null -eq $scoreProperty.Value -or [double]$scoreProperty.Value -le 0) { continue }
+            } else { continue }
             $name=[string]$result.strategy
             if (-not $name) { continue }
             $key=$name.ToLowerInvariant()
@@ -197,10 +196,19 @@ function Get-NrWorkerSupervisorPidPath {
 }
 
 function Get-NrWorkerRuntimeTaskName073 {
-    $sha=[Security.Cryptography.SHA256]::Create()
-    try { $key=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:NrRoot.TrimEnd('\','/').ToLowerInvariant()))).Replace('-','').Substring(0,16) }
-    finally { $sha.Dispose() }
-    return 'NexRoute Worker Runtime '+$key
+    return Get-NrInstallationTaskName080 -Root $script:NrRoot -Prefix 'NexRoute Worker Runtime'
+}
+
+function Get-NrWorkerTaskArguments080 {
+    param([string]$ConfigurationPath)
+    $hostPath=Join-Path $script:NrService 'nexroute-worker-host.ps1'
+    return ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$hostPath+'" -Mode Supervise -Root "'+$script:NrRoot+'" -ConfigPath "'+$ConfigurationPath+'" -IntervalSeconds 20 -FailureThreshold 3')
+}
+
+function Test-NrWorkerTaskOwned080 {
+    param($Task,[string]$ConfigurationPath)
+    $powerShell=(Get-Command powershell.exe -ErrorAction Stop).Source
+    return Test-NrOwnedTask080 -Task $Task -Executable $powerShell -Arguments (Get-NrWorkerTaskArguments080 $ConfigurationPath) -Root $script:NrRoot
 }
 
 function Stop-NrPerServiceWorkerRuntime {
@@ -222,12 +230,12 @@ function Stop-NrPerServiceWorkerRuntime {
     }
     Stop-NrWorkerSet -Root $script:NrRoot
     if ($env:OS -eq 'Windows_NT') {
-        $taskName=Get-NrWorkerRuntimeTaskName073
-        $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-        if ($task) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop }
-        $legacyTask=Get-ScheduledTask -TaskName 'NexRoute Worker Runtime' -ErrorAction SilentlyContinue
-        if ($legacyTask -and @($legacyTask.Actions | Where-Object { [string]$_.WorkingDirectory -ieq $script:NrRoot }).Count -eq 1) {
-            Unregister-ScheduledTask -TaskName 'NexRoute Worker Runtime' -Confirm:$false -ErrorAction Stop
+        $configurationPath=Join-Path $script:NrService 'service-workers.json'
+        foreach ($taskName in @((Get-NrWorkerRuntimeTaskName073),'NexRoute Worker Runtime')) {
+            $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            if (Test-NrWorkerTaskOwned080 -Task $task -ConfigurationPath $configurationPath) {
+                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
+            } elseif ($task -and $taskName -ne 'NexRoute Worker Runtime') { throw 'Worker task has unexpected ownership; inspect it manually.' }
         }
     }
 }
@@ -237,12 +245,16 @@ function Register-NrWorkerRuntimeTask {
     if ($env:OS -ne 'Windows_NT') { return $null }
     $hostPath=Join-Path $script:NrService 'nexroute-worker-host.ps1'
     $powerShell=(Get-Command powershell.exe -ErrorAction Stop).Source
-    $arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$hostPath+'" -Mode Supervise -Root "'+$script:NrRoot+'" -ConfigPath "'+$ConfigurationPath+'" -IntervalSeconds 20 -FailureThreshold 3'
+    $arguments=Get-NrWorkerTaskArguments080 $ConfigurationPath
     $action=New-ScheduledTaskAction -Execute $powerShell -Argument $arguments -WorkingDirectory $script:NrRoot
     $trigger=New-ScheduledTaskTrigger -AtLogOn
     $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
     $taskName=Get-NrWorkerRuntimeTaskName073
+    $existing=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($existing -and -not (Test-NrWorkerTaskOwned080 -Task $existing -ConfigurationPath $ConfigurationPath)) { throw "Worker task name is occupied by a foreign action." }
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -RunLevel Highest -Force | Out-Null
+    $legacy=Get-ScheduledTask -TaskName 'NexRoute Worker Runtime' -ErrorAction SilentlyContinue
+    if (Test-NrWorkerTaskOwned080 -Task $legacy -ConfigurationPath $ConfigurationPath) { Unregister-ScheduledTask -TaskName 'NexRoute Worker Runtime' -Confirm:$false -ErrorAction Stop }
     return $taskName
 }
 

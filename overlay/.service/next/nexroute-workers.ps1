@@ -11,6 +11,11 @@ function ConvertTo-NrWorkerId {
 function Get-NrWorkerRuntimeDirectory {
     param([Parameter(Mandatory)][string]$Root)
     $path = Join-Path $Root '.service/workers'
+    foreach ($candidate in @($Root,(Join-Path $Root '.service'),$path)) {
+        if ((Test-Path -LiteralPath $candidate) -and ((Get-Item -LiteralPath $candidate -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Worker state directory must not be a reparse point.'
+        }
+    }
     if (-not (Test-Path -LiteralPath $path -PathType Container)) { New-Item -ItemType Directory -Path $path -Force | Out-Null }
     return $path
 }
@@ -24,8 +29,12 @@ function Write-NrWorkerState {
     param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)][hashtable]$State)
     $path = Get-NrWorkerStatePath -Root $Root -ServiceId ([string]$State.serviceId)
     $temporary = $path + '.tmp-' + [guid]::NewGuid().ToString('N')
-    [IO.File]::WriteAllText($temporary,($State | ConvertTo-Json -Depth 12),(New-Object Text.UTF8Encoding($false)))
-    Move-Item -LiteralPath $temporary -Destination $path -Force
+    try {
+        if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Worker state file is a reparse point.' }
+        $State.revision=[guid]::NewGuid().ToString('N')
+        [IO.File]::WriteAllText($temporary,($State | ConvertTo-Json -Depth 12),(New-Object Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath $temporary -Destination $path -Force
+    } finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
     return $path
 }
 
@@ -33,7 +42,10 @@ function Read-NrWorkerState {
     param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)][string]$ServiceId)
     $path = Get-NrWorkerStatePath -Root $Root -ServiceId $ServiceId
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-    try { return Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json }
+    try {
+        if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point.' }
+        return Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
     catch { throw "Worker state is invalid: $path" }
 }
 
@@ -42,6 +54,7 @@ function Get-NrWorkerStates {
     $states = New-Object 'System.Collections.Generic.List[object]'
     foreach ($file in @(Get-ChildItem -LiteralPath (Get-NrWorkerRuntimeDirectory -Root $Root) -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
         try {
+            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point.' }
             $state=Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
             if (-not $state -or (ConvertTo-NrWorkerId ([string]$state.serviceId)) -ne $file.BaseName -or
                 [string]$state.status -notin @('running','stopped','failed','identity-unverified') -or
@@ -85,7 +98,7 @@ function Get-NrWorkerProcessIdentity {
         }
         $actualStart=$process.StartTime.ToUniversalTime()
         $distance=[Math]::Abs(($actualStart-$storedStart.ToUniversalTime()).TotalMilliseconds)
-        if ($distance -gt 1000) {
+        if ($distance -gt $(if($env:OS -eq 'Windows_NT'){0}else{1000})) {
             return [pscustomobject]@{status='mismatch';pid=$pidValue;reason='start-time-mismatch'}
         }
         $expected=[IO.Path]::GetFullPath([string]$State.executable)
@@ -168,9 +181,13 @@ function Start-NrServiceWorker {
     $workerId = ConvertTo-NrWorkerId $ServiceId
     $runtime = Get-NrWorkerRuntimeDirectory -Root $Root
     $logs = Join-Path $runtime 'logs'
+    if ((Test-Path -LiteralPath $logs) -and ((Get-Item -LiteralPath $logs -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Worker log directory is a reparse point.' }
     New-Item -ItemType Directory -Path $logs -Force | Out-Null
     $stdout = Join-Path $logs ($workerId + '.stdout.log')
     $stderr = Join-Path $logs ($workerId + '.stderr.log')
+    foreach ($logPath in @($stdout,$stderr)) {
+        if ((Test-Path -LiteralPath $logPath) -and ((Get-Item -LiteralPath $logPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Worker log file is a reparse point.' }
+    }
 
     $existing = Read-NrWorkerState -Root $Root -ServiceId $ServiceId
     if ($existing -and [string]$existing.status -ne 'stopped') {
@@ -181,13 +198,13 @@ function Start-NrServiceWorker {
     }
 
     $process = [Diagnostics.Process]::new()
+    $launched=$false
+    try {
     $process.StartInfo = New-NrWorkerStartInfo -Executable $Executable -Arguments $Arguments -WorkingDirectory $Root
     if (-not $process.Start()) { throw "Failed to start worker for '$ServiceId'." }
-    try { $processStartUtc=$process.StartTime.ToUniversalTime().ToString('o') }
-    catch {
-        try { $process.Kill() } catch { }
-        throw "Cannot establish worker process identity for '$ServiceId'."
-    }
+    $launched=$true
+    $null=$process.Handle
+    $processStartUtc=$process.StartTime.ToUniversalTime().ToString('o')
 
     $metadata = "{0} START service={1} strategy={2} pid={3} generation={4}{5}" -f [DateTime]::UtcNow.ToString('o'),$ServiceId,$Strategy,$process.Id,$Generation,[Environment]::NewLine
     [IO.File]::WriteAllText($stdout,$metadata,(New-Object Text.UTF8Encoding($false)))
@@ -204,6 +221,15 @@ function Start-NrServiceWorker {
     }
     Write-NrWorkerState -Root $Root -State $state | Out-Null
     return [pscustomobject]$state
+    } catch {
+        $failure=$_.Exception.Message
+        if ($launched) {
+            try {
+                if (-not $process.HasExited) { $process.Kill(); if (-not $process.WaitForExit(5000)) { throw 'Process did not exit.' } }
+            } catch { throw "Worker registration failed: $failure; compensating stop failed: $($_.Exception.Message)" }
+        }
+        throw "Worker registration failed: $failure"
+    } finally { $process.Dispose() }
 }
 
 function Stop-NrServiceWorker {
@@ -228,13 +254,17 @@ function Stop-NrServiceWorker {
         try {
             $process=Get-Process -Id ([int]$state.pid) -ErrorAction Stop
             if (-not $process.HasExited) {
-                # Verify again just before terminating. No broad Stop-Process by name.
-                if ((Get-NrWorkerProcessIdentity -State $state).status -ne 'verified') { return $false }
+                # The held handle pins the process being inspected and terminated.
+                $null=$process.Handle
+                $started=Get-NrWorkerStateValue072 $state 'processStartedUtc'
+                $expectedStart=if ($started -is [datetime]) {$started}else{[datetime]::Parse([string]$started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)}
+                if ([Math]::Abs(($process.StartTime.ToUniversalTime()-$expectedStart.ToUniversalTime()).TotalMilliseconds) -gt $(if($env:OS -eq 'Windows_NT'){0}else{1000}) -or
+                    -not [string]::Equals([IO.Path]::GetFullPath($process.Path),[IO.Path]::GetFullPath([string]$state.executable),[StringComparison]::OrdinalIgnoreCase)) { return $false }
                 [void]$process.CloseMainWindow()
                 if (-not $process.WaitForExit(([Math]::Max(1,$TimeoutSeconds))*1000)) {
                     $process.Kill()
                 }
-                $process.WaitForExit()
+                if (-not $process.WaitForExit(5000)) { throw 'Owned worker did not stop.' }
             }
         } finally { if($process){$process.Dispose()} }
     }
@@ -303,6 +333,76 @@ function Get-NrWorkerCooldown072 {
     return [DateTime]::UtcNow -lt $until.ToUniversalTime()
 }
 
+function ConvertTo-NrWorkerMutable080 {
+    param([Parameter(Mandatory)]$State)
+    $mutable=@{}
+    foreach ($property in $State.PSObject.Properties) { $mutable[$property.Name]=$property.Value }
+    return $mutable
+}
+
+function Invoke-NrWorkerTransition080 {
+    param([string]$Root,$Snapshot,[bool]$Passed,[scriptblock]$ResolveReplacement,[int]$FailureThreshold,[int]$CooldownSeconds,[int]$MaximumCooldownSeconds,[int]$MaximumFailovers)
+    $state=Read-NrWorkerState -Root $Root -ServiceId ([string]$Snapshot.serviceId)
+    if (-not $state -or $state.status -ne $Snapshot.status -or $state.pid -ne $Snapshot.pid -or $state.generation -ne $Snapshot.generation -or
+        (Get-NrWorkerStateValue072 $state 'revision' '') -ne (Get-NrWorkerStateValue072 $Snapshot 'revision' '')) {
+        return [pscustomobject]@{serviceId=$Snapshot.serviceId;action='stale-probe-discarded'}
+    }
+    $identity=Get-NrWorkerProcessIdentity -State $state
+    $mutable=ConvertTo-NrWorkerMutable080 $state
+    if ($identity.status -notin @('verified','exited')) {
+        $mutable.status='identity-unverified'; $mutable.lastErrorCode='NR-WORKER-IDENTITY'
+        Write-NrWorkerState -Root $Root -State $mutable | Out-Null
+        return [pscustomobject]@{serviceId=$state.serviceId;action='identity-unverified';pid=$state.pid;reason=$identity.reason}
+    }
+    if ($state.status -eq 'running' -and $identity.status -eq 'verified' -and $Passed) {
+        $mutable.consecutiveFailures=0
+        $mutable.healthyCycles=[int](Get-NrWorkerStateValue072 $state 'healthyCycles' 0)+1
+        $mutable.lastHealthyUtc=[DateTime]::UtcNow.ToString('o')
+        $mutable.lastErrorCode=$null
+        if ($mutable.healthyCycles -ge 3) { $mutable.consecutiveFailovers=0; $mutable.cooldownUntilUtc='' }
+        Write-NrWorkerState -Root $Root -State $mutable | Out-Null
+        return [pscustomobject]@{serviceId=$state.serviceId;action='healthy';pid=$state.pid;strategy=$state.strategy}
+    }
+    if ($state.status -eq 'running') {
+        $mutable.healthyCycles=0
+        $mutable.consecutiveFailures=[int](Get-NrWorkerStateValue072 $state 'consecutiveFailures' 0)+1
+        $mutable.lastErrorCode=if ($identity.status -eq 'exited') {'NR-WORKER-EXITED'}else{'NR-WORKER-PROBE'}
+        Write-NrWorkerState -Root $Root -State $mutable | Out-Null
+        if ($mutable.consecutiveFailures -lt $FailureThreshold) { return [pscustomobject]@{serviceId=$state.serviceId;action='failure-recorded';pid=$state.pid;strategy=$state.strategy} }
+    }
+    if (Get-NrWorkerCooldown072 -State $state) { return [pscustomobject]@{serviceId=$state.serviceId;action='cooldown';pid=$state.pid;strategy=$state.strategy} }
+    $count=[int](Get-NrWorkerStateValue072 $state 'consecutiveFailovers' 0)
+    if (-not (Stop-NrServiceWorker -Root $Root -ServiceId ([string]$state.serviceId))) { return [pscustomobject]@{serviceId=$state.serviceId;action='identity-unverified';pid=$state.pid;reason='stop-refused'} }
+    $halted=Read-NrWorkerState -Root $Root -ServiceId ([string]$state.serviceId)
+    $failed=ConvertTo-NrWorkerMutable080 $halted
+    $failed.pid=0
+    if ($count -ge $MaximumFailovers) {
+        $failed.status='failed'; $failed.lastErrorCode='NR-WORKER-FAILOVER-LIMIT'; $failed.cooldownUntilUtc=''
+        Write-NrWorkerState -Root $Root -State $failed | Out-Null
+        return [pscustomobject]@{serviceId=$state.serviceId;action='failover-limit';pid=$state.pid;strategy=$state.strategy}
+    }
+    $count++
+    $factor=[Math]::Pow(2,[Math]::Min(4,[Math]::Max(0,$count-1)))
+    $seconds=[int][Math]::Min($MaximumCooldownSeconds,$CooldownSeconds*$factor)
+    $cooldown=if($seconds -gt 0){[DateTime]::UtcNow.AddSeconds($seconds).ToString('o')}else{''}
+    try {
+        $replacement=& $ResolveReplacement $state
+        if (-not $replacement) {
+            $failed.status='failed'; $failed.lastErrorCode='NR-WORKER-NO-FALLBACK'
+            Write-NrWorkerState -Root $Root -State $failed | Out-Null
+            return [pscustomobject]@{serviceId=$state.serviceId;action='stopped-no-replacement';pid=$state.pid;strategy=$state.strategy}
+        }
+        $args=@{Root=$Root;ServiceId=[string]$state.serviceId;Strategy=[string]$replacement.strategy;Executable=[string]$replacement.executable;Arguments=[string[]]$replacement.arguments;FilterTokens=[string[]]$replacement.filterTokens;Generation=([int]$state.generation+1);ConsecutiveFailovers=$count;CooldownUntilUtc=$cooldown}
+        $next=Start-NrServiceWorker @args
+        return [pscustomobject]@{serviceId=$state.serviceId;action='failover';oldPid=$state.pid;newPid=$next.pid;oldStrategy=$state.strategy;newStrategy=$next.strategy;generation=$next.generation;cooldownSeconds=$seconds}
+    } catch {
+        $failed.status='failed'; $failed.consecutiveFailovers=$count; $failed.cooldownUntilUtc=$cooldown
+        $failed.lastErrorCode=if($count -ge $MaximumFailovers){'NR-WORKER-FAILOVER-LIMIT'}else{'NR-WORKER-RESTART'}
+        Write-NrWorkerState -Root $Root -State $failed | Out-Null
+        return [pscustomobject]@{serviceId=$state.serviceId;action='restart-failed';pid=$state.pid;errorCode=$failed.lastErrorCode}
+    }
+}
+
 function Invoke-NrWorkerSupervisorCycle {
     [CmdletBinding()]
     param(
@@ -311,89 +411,34 @@ function Invoke-NrWorkerSupervisorCycle {
         [Parameter(Mandatory)][scriptblock]$ResolveReplacement,
         [ValidateRange(1,100)][int]$FailureThreshold=3,
         [ValidateRange(0,3600)][int]$CooldownSeconds=30,
-        [ValidateRange(0,3600)][int]$MaximumCooldownSeconds=300
+        [ValidateRange(0,3600)][int]$MaximumCooldownSeconds=300,
+        [ValidateRange(1,20)][int]$MaximumFailovers=3,
+        [switch]$LockTransitions
     )
     $events=New-Object 'System.Collections.Generic.List[object]'
-    foreach ($state in @(Get-NrWorkerStates -Root $Root | Where-Object { $_.status -eq 'running' })) {
-        $identity=Get-NrWorkerProcessIdentity -State $state
-        $mutable=@{}
-        foreach ($property in $state.PSObject.Properties) { $mutable[$property.Name]=$property.Value }
-        if ($identity.status -notin @('verified','exited')) {
-            $mutable.status='identity-unverified'
-            $mutable.lastErrorCode='NR-WORKER-IDENTITY'
-            Write-NrWorkerState -Root $Root -State $mutable | Out-Null
-            $events.Add([pscustomobject]@{serviceId=$state.serviceId;action='identity-unverified';pid=$state.pid;reason=$identity.reason})
-            continue
-        }
+    $states=@(Get-NrWorkerStates -Root $Root | Where-Object { $_.status -eq 'running' -or ($_.status -eq 'failed' -and (Get-NrWorkerStateValue072 $_ 'lastErrorCode' '') -eq 'NR-WORKER-RESTART') })
+    foreach ($snapshot in $states) {
         $passed=$false
-        if ($identity.status -eq 'verified') {
-            try { $passed=[bool](& $Probe $state) } catch { $passed=$false }
+        if ($snapshot.status -eq 'running' -and (Get-NrWorkerProcessIdentity -State $snapshot).status -eq 'verified') {
+            try { $passed=[bool](& $Probe $snapshot) } catch { $passed=$false }
         }
-        if ($identity.status -eq 'verified' -and $passed) {
-            $mutable.consecutiveFailures=0
-            $mutable.healthyCycles=[int](Get-NrWorkerStateValue072 $state 'healthyCycles' 0)+1
-            $mutable.lastHealthyUtc=[DateTime]::UtcNow.ToString('o')
-            $mutable.lastErrorCode=$null
-            if ($mutable.healthyCycles -ge 3) { $mutable.consecutiveFailovers=0; $mutable.cooldownUntilUtc='' }
-            Write-NrWorkerState -Root $Root -State $mutable | Out-Null
-            $events.Add([pscustomobject]@{serviceId=$state.serviceId;action='healthy';pid=$state.pid;strategy=$state.strategy})
-            continue
-        }
-        $mutable.healthyCycles=0
-        $mutable.consecutiveFailures=[int](Get-NrWorkerStateValue072 $state 'consecutiveFailures' 0)+1
-        $mutable.lastErrorCode=$(if($identity.status -eq 'exited'){'NR-WORKER-EXITED'}else{'NR-WORKER-PROBE'})
-        Write-NrWorkerState -Root $Root -State $mutable | Out-Null
-        if ($mutable.consecutiveFailures -lt $FailureThreshold) {
-            $events.Add([pscustomobject]@{serviceId=$state.serviceId;action='failure-recorded';pid=$state.pid;strategy=$state.strategy})
-            continue
-        }
-        if (Get-NrWorkerCooldown072 -State $mutable) {
-            $events.Add([pscustomobject]@{serviceId=$state.serviceId;action='cooldown';pid=$state.pid;strategy=$state.strategy})
-            continue
-        }
-        if (-not (Stop-NrServiceWorker -Root $Root -ServiceId ([string]$state.serviceId))) {
-            $events.Add([pscustomobject]@{serviceId=$state.serviceId;action='identity-unverified';pid=$state.pid;reason='stop-refused'})
-            continue
-        }
+        $action={ Invoke-NrWorkerTransition080 -Root $Root -Snapshot $snapshot -Passed $passed -ResolveReplacement $ResolveReplacement -FailureThreshold $FailureThreshold -CooldownSeconds $CooldownSeconds -MaximumCooldownSeconds $MaximumCooldownSeconds -MaximumFailovers $MaximumFailovers }
         try {
-            $replacement=& $ResolveReplacement $state
-            if (-not $replacement) {
-                $halted=Read-NrWorkerState -Root $Root -ServiceId ([string]$state.serviceId)
-                $failed=@{}
-                foreach ($property in $halted.PSObject.Properties) { $failed[$property.Name]=$property.Value }
-                $failed.status='failed'; $failed.lastErrorCode='NR-WORKER-NO-FALLBACK'
-                Write-NrWorkerState -Root $Root -State $failed | Out-Null
-                $events.Add([pscustomobject]@{serviceId=$state.serviceId;action='stopped-no-replacement';pid=$state.pid;strategy=$state.strategy})
-                continue
-            }
-            $count=[int](Get-NrWorkerStateValue072 $state 'consecutiveFailovers' 0)+1
-            $factor=[Math]::Pow(2,[Math]::Min(4,[Math]::Max(0,$count-1)))
-            $seconds=[int][Math]::Min($MaximumCooldownSeconds,$CooldownSeconds*$factor)
-            $cooldown=if($seconds -gt 0){[DateTime]::UtcNow.AddSeconds($seconds).ToString('o')}else{''}
-            $args=@{Root=$Root;ServiceId=[string]$state.serviceId;Strategy=[string]$replacement.strategy;Executable=[string]$replacement.executable;Arguments=[string[]]$replacement.arguments;FilterTokens=[string[]]$replacement.filterTokens;Generation=([int]$state.generation+1);ConsecutiveFailovers=$count;CooldownUntilUtc=$cooldown}
-            $next=Start-NrServiceWorker @args
-            $events.Add([pscustomobject]@{serviceId=$state.serviceId;action='failover';oldPid=$state.pid;newPid=$next.pid;oldStrategy=$state.strategy;newStrategy=$next.strategy;generation=$next.generation;cooldownSeconds=$seconds})
-        } catch {
-            # A failed restart must not take down healthy services.
-            $halted=Read-NrWorkerState -Root $Root -ServiceId ([string]$state.serviceId)
-            if ($halted -and [string]$halted.status -eq 'stopped') {
-                $failed=@{}
-                foreach ($property in $halted.PSObject.Properties) { $failed[$property.Name]=$property.Value }
-                $failed.status='failed'; $failed.lastErrorCode='NR-WORKER-RESTART'
-                Write-NrWorkerState -Root $Root -State $failed | Out-Null
-            }
-            $events.Add([pscustomobject]@{serviceId=$state.serviceId;action='restart-failed';pid=$state.pid;errorCode='NR-WORKER-RESTART'})
-        }
+            $event=if ($LockTransitions) { Invoke-NrRuntimeLock073 -Root $Root -Action $action } else { & $action }
+            if ($event) { $events.Add($event) }
+        } catch { $events.Add([pscustomobject]@{serviceId=$snapshot.serviceId;action='transition-failed';errorCode='NR-WORKER-TRANSITION'}) }
     }
     return $events.ToArray()
 }
 
 function Stop-NrWorkerSet {
     param([Parameter(Mandatory)][string]$Root)
+    $failures=New-Object 'System.Collections.Generic.List[string]'
     foreach ($state in @(Get-NrWorkerStates -Root $Root | Where-Object { $_.status -ne 'stopped' })) {
-        if ($state.status -eq 'state-invalid') { throw 'Corrupt worker state; refusing to infer process ownership.' }
-        if (-not (Stop-NrServiceWorker -Root $Root -ServiceId ([string]$state.serviceId))) {
-            throw "Worker '$($state.serviceId)' could not be stopped safely: process identity is unverified."
-        }
+        if ($state.status -eq 'state-invalid') { $failures.Add("Corrupt worker state: $($state.serviceId)"); continue }
+        try {
+            if (-not (Stop-NrServiceWorker -Root $Root -ServiceId ([string]$state.serviceId))) { $failures.Add("Worker identity unverified: $($state.serviceId)") }
+        } catch { $failures.Add("Worker stop failed: $($state.serviceId)") }
     }
+    if ($failures.Count) { throw ($failures -join '; ') }
 }
