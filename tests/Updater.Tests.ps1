@@ -1,7 +1,8 @@
 Describe 'NexRoute secure updater' {
     BeforeAll {
         $script:repositoryRoot = Split-Path -Parent $PSScriptRoot
-        $script:updaterPath = Join-Path $script:repositoryRoot 'overlay/.service/nexroute-updater.ps1'
+        . (Join-Path $PSScriptRoot 'fixtures/UpdaterSynthetic.ps1')
+        $script:updaterPath = New-NrSyntheticUpdater -RepositoryRoot $script:repositoryRoot
 
         function New-UpdaterInstalledRoot {
             param(
@@ -59,6 +60,7 @@ Describe 'NexRoute secure updater' {
                 Set-Content -LiteralPath (Join-Path $payload ('strategy-{0:d2}.bat' -f $_)) -Value '@echo off' -Encoding ASCII
             }
 
+            Set-Content -LiteralPath (Join-Path $payload 'bin/winws.exe') -Value 'synthetic-engine' -Encoding ASCII
             $padding = New-Object byte[] 180000
             $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
             try { $rng.GetBytes($padding) } finally { $rng.Dispose() }
@@ -104,6 +106,8 @@ Describe 'NexRoute secure updater' {
             }
         }
     }
+
+    AfterAll { Remove-Item -LiteralPath (Split-Path -Parent (Split-Path -Parent $script:updaterPath)) -Recurse -Force -ErrorAction SilentlyContinue }
 
     BeforeEach {
         $script:testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('nexroute-updater-test-{0}' -f [guid]::NewGuid().ToString('N'))
@@ -169,7 +173,46 @@ Describe 'NexRoute secure updater' {
         (Get-Content -LiteralPath (Join-Path $script:installedRoot 'lists/list-general-user.txt') -Raw).Trim() | Should -Be 'user-preserved.example'
     }
 
-    It 'rejects a release archive with a mismatched checksum' {
+    It 'isolates sibling installations and removes newly introduced files on rollback' {
+        $other=Join-Path $script:testRoot 'OtherNexRoute'
+        New-UpdaterInstalledRoot -Path $other -Version '0.2.0'
+        $fixture=New-UpdaterReleaseFixture -Path (Join-Path $script:testRoot 'release')
+        $first=(& $script:updaterPath -Mode Install -Root $script:installedRoot -ReleaseMetadataPath $fixture.MetadataPath -AssetDirectory $fixture.AssetDirectory -Json | Select-Object -Last 1) | ConvertFrom-Json
+        $second=(& $script:updaterPath -Mode Install -Root $other -ReleaseMetadataPath $fixture.MetadataPath -AssetDirectory $fixture.AssetDirectory -Json | Select-Object -Last 1) | ConvertFrom-Json
+        (Split-Path $first.BackupPath) | Should -Not -Be (Split-Path $second.BackupPath)
+        & $script:updaterPath -Mode Rollback -Root $script:installedRoot -Json | Out-Null
+        Test-Path -LiteralPath (Join-Path $script:installedRoot 'bin/winws.exe') | Should -BeFalse
+        (Get-Content -LiteralPath (Join-Path $other '.service/version.txt') -Raw).Trim() | Should -Be '0.3.1'
+    }
+
+    It 'rejects a tampered backup before replacing installed files' {
+        $fixture=New-UpdaterReleaseFixture -Path (Join-Path $script:testRoot 'release')
+        $result=(& $script:updaterPath -Mode Install -Root $script:installedRoot -ReleaseMetadataPath $fixture.MetadataPath -AssetDirectory $fixture.AssetDirectory -Json | Select-Object -Last 1) | ConvertFrom-Json
+        Set-Content -LiteralPath (Join-Path $result.BackupPath 'nexroute.bat') -Value 'tampered'
+        { & $script:updaterPath -Mode Rollback -Root $script:installedRoot } | Should -Throw '*Backup file integrity mismatch*'
+        (Get-Content -LiteralPath (Join-Path $script:installedRoot '.service/version.txt') -Raw).Trim() | Should -Be '0.3.1'
+    }
+
+    It 'recovers an interrupted installation using an owned pending journal' {
+        $fixture=New-UpdaterReleaseFixture -Path (Join-Path $script:testRoot 'release')
+        $result=(& $script:updaterPath -Mode Install -Root $script:installedRoot -ReleaseMetadataPath $fixture.MetadataPath -AssetDirectory $fixture.AssetDirectory -Json | Select-Object -Last 1) | ConvertFrom-Json
+        $store=Split-Path $result.BackupPath
+        $manifest=Get-Content -LiteralPath ($result.BackupPath+'.json') -Raw | ConvertFrom-Json
+        $journal=Join-Path $store 'pending-update.json'
+        @{schemaVersion=1;installationId=$manifest.installationId;backupPath=$result.BackupPath;fromVersion='0.3.0';toVersion='0.3.1';wasRunning=$false;runtimeBefore=$null} | ConvertTo-Json | Set-Content -LiteralPath $journal -Encoding UTF8
+        & $script:updaterPath -Mode Status -Root $script:installedRoot -Json | Out-Null
+        Test-Path -LiteralPath $journal | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:installedRoot 'bin/winws.exe') | Should -BeFalse
+        (Get-Content -LiteralPath (Join-Path $script:installedRoot '.service/version.txt') -Raw).Trim() | Should -Be '0.3.0'
+    }
+
+    It 'rejects a structurally incomplete modern package before replacing files' {
+        $fixture=New-UpdaterReleaseFixture -Path (Join-Path $script:testRoot 'release') -Version '0.7.4'
+        { & $script:updaterPath -Mode Install -Root $script:installedRoot -ReleaseMetadataPath $fixture.MetadataPath -AssetDirectory $fixture.AssetDirectory } | Should -Throw '*Downloaded package is incomplete*'
+        (Get-Content -LiteralPath (Join-Path $script:installedRoot '.service/version.txt') -Raw).Trim() | Should -Be '0.3.0'
+    }
+
+    It 'rejects a release archive with a mismatched checksum'  {
         $fixture = New-UpdaterReleaseFixture -Path (Join-Path $script:testRoot 'release') -InvalidChecksum
         {
             & $script:updaterPath `

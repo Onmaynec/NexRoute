@@ -1,7 +1,8 @@
 Describe 'NexRoute 0.6.2 updater migration transactions' {
     BeforeAll {
         $script:repositoryRoot=Split-Path -Parent $PSScriptRoot
-        $script:updaterPath=Join-Path $script:repositoryRoot 'overlay/.service/nexroute-updater.ps1'
+        . (Join-Path $PSScriptRoot 'fixtures/UpdaterSynthetic.ps1')
+        $script:updaterPath = New-NrSyntheticUpdater -RepositoryRoot $script:repositoryRoot
 
         function New-NrMigrationInstalledRoot {
             param([string]$Path,[string]$Version)
@@ -35,6 +36,7 @@ Describe 'NexRoute 0.6.2 updater migration transactions' {
             Set-Content -LiteralPath (Join-Path $payload 'nexroute-update.cmd') -Value '@echo off' -Encoding ASCII
             Set-Content -LiteralPath (Join-Path $payload 'service.bat') -Value '@echo off' -Encoding ASCII
             1..21 | ForEach-Object { Set-Content -LiteralPath (Join-Path $payload ('strategy-{0:d2}.bat' -f $_)) -Value '@echo off' -Encoding ASCII }
+            Set-Content -LiteralPath (Join-Path $payload 'bin/winws.exe') -Value 'synthetic-engine' -Encoding ASCII
             $padding=New-Object byte[] 180000
             $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
             try { $rng.GetBytes($padding) } finally { $rng.Dispose() }
@@ -57,6 +59,8 @@ Describe 'NexRoute 0.6.2 updater migration transactions' {
             return [pscustomobject]@{ Assets=$assets; Metadata=$metadata; Sha=$sha }
         }
     }
+
+    AfterAll { Remove-Item -LiteralPath (Split-Path -Parent (Split-Path -Parent $script:updaterPath)) -Recurse -Force -ErrorAction SilentlyContinue }
 
     It 'migrates <_> to 0.6.2 and restores the exact prior version on rollback' -ForEach @('0.4.1','0.5.0','0.6.0','0.6.1') {
         $fromVersion=$_

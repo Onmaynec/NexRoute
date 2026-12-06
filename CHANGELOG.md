@@ -2,6 +2,14 @@
 
 Все заметные изменения NexRoute документируются в этом файле. Версии используют Semantic Versioning.
 
+## 0.7.4 — Critical Safety Hotfix (2026-12-06)
+
+- Обязательная аттестация четырёх assets, связь validation report с архивом и расширенная проверка структуры пакета.
+- Резервные копии по установкам, уникальные имена, SHA-256 manifest, восстановление с удалением новых файлов и журнал прерванного обновления.
+- Cooldown Auto до сетевого запроса; DoT process identity, task names и IPv4/IPv6 DNS snapshot.
+- Migration/rollback fixtures отделены от проверки подлинности; отдельные негативные tests для evidence.
+- Реальные Windows DNS и interruption сценарии остаются в acceptance checklist.
+
 ## 0.7.3 — Безопасность runtime и стабилизация (2026-11-29)
 
 - Проверяемая принадлежность winws и служб текущей установке во всех обновлённых runtime-командах.

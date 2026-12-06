@@ -125,7 +125,7 @@ try {
         '.service/next/nexroute-common.ps1','.service/next/nexroute-strategies.ps1','.service/next/nexroute-runtime-safety.ps1',
         '.service/next/nexroute-network.ps1','.service/next/nexroute-diagnostics.ps1','.service/next/nexroute-management.ps1',
         '.service/next/nexroute-update.ps1','.service/next/nexroute-workers.ps1','.service/next/nexroute-worker-scopes-072.ps1','.service/next/nexroute-worker-plans.ps1',
-        '.service/next/nexroute-runtime-extensions.ps1','.service/next/nexroute-portable-verifier.ps1','.service/next/nexroute-attestation-v2.ps1',
+        '.service/next/nexroute-runtime-extensions.ps1','.service/next/nexroute-portable-verifier.ps1','.service/next/nexroute-attestation-v2.ps1','.service/next/nexroute-update-evidence-074.ps1',
         '.service/next/nexroute-dot.ps1','.service/next/nexroute-dot-snapshot-v2.ps1','.service/next/nexroute-tray-install.ps1',
         '.service/next/nexroute-notifications.ps1','.service/next/nexroute-network-profiles-v2.ps1','.service/next/nexroute-network-profiles-v2-fixes.ps1',
         '.service/next/nexroute-repair-v2.ps1','.service/next/nexroute-repair-v2-fixes.ps1',

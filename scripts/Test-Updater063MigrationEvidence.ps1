@@ -97,13 +97,18 @@ try {
     $source62 = Receive-NrReleaseAsset064 -Version '0.6.2' -Directory (Join-Path $work 'release-0.6.2')
     $source63 = Receive-NrReleaseAsset064 -Version '0.6.3' -Directory (Join-Path $work 'release-0.6.3')
 
+    foreach ($name in @('NexRoute-0.6.3-validation.json','NexRoute-0.6.3-validation.md')) {
+        Invoke-WebRequest -Uri "https://github.com/Onmaynec/NexRoute/releases/download/v0.6.3/$name" -OutFile (Join-Path $source63.Directory $name) -UseBasicParsing -TimeoutSec 120
+    }
     $metadataPath = Join-Path $work 'release-0.6.3.json'
     $base63 = 'https://github.com/Onmaynec/NexRoute/releases/download/v0.6.3'
     [ordered]@{
         tag_name='v0.6.3'; draft=$false; prerelease=$false; published_at=$null; html_url='https://github.com/Onmaynec/NexRoute/releases/tag/v0.6.3';
         assets=@(
             [ordered]@{ name=$source63.ArchiveName; browser_download_url="$base63/$($source63.ArchiveName)" },
-            [ordered]@{ name="$($source63.ArchiveName).sha256"; browser_download_url="$base63/$($source63.ArchiveName).sha256" }
+            [ordered]@{ name="$($source63.ArchiveName).sha256"; browser_download_url="$base63/$($source63.ArchiveName).sha256" },
+            [ordered]@{ name='NexRoute-0.6.3-validation.json'; browser_download_url="$base63/NexRoute-0.6.3-validation.json" },
+            [ordered]@{ name='NexRoute-0.6.3-validation.md'; browser_download_url="$base63/NexRoute-0.6.3-validation.md" }
         )
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $metadataPath -Encoding UTF8
 

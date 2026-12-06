@@ -1,7 +1,8 @@
 ﻿Describe 'NexRoute 0.7.3 updater migration from 0.7.2' {
     BeforeAll {
         $script:repositoryRoot = Split-Path -Parent $PSScriptRoot
-        $script:updaterPath = Join-Path $script:repositoryRoot 'overlay/.service/nexroute-updater.ps1'
+        . (Join-Path $PSScriptRoot 'fixtures/UpdaterSynthetic.ps1')
+        $script:updaterPath = New-NrSyntheticUpdater -RepositoryRoot $script:repositoryRoot
 
         function New-Nr073InstalledRoot {
             param([string]$Path,[string]$Version)
@@ -32,6 +33,7 @@
             Set-Content -LiteralPath (Join-Path $payload 'nexroute-update.cmd') -Value '@echo off' -Encoding ASCII
             Set-Content -LiteralPath (Join-Path $payload 'service.bat') -Value '@echo off' -Encoding ASCII
             1..22 | ForEach-Object { Set-Content -LiteralPath (Join-Path $payload ('strategy-{0:d2}.bat' -f $_)) -Value '@echo off' -Encoding ASCII }
+            Set-Content -LiteralPath (Join-Path $payload 'bin/winws.exe') -Value 'synthetic-engine' -Encoding ASCII
             $padding = New-Object byte[] 180000
             $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
             try { $rng.GetBytes($padding) } finally { $rng.Dispose() }
@@ -54,6 +56,8 @@
             return [pscustomobject]@{ Assets=$assets; Metadata=$metadata; Sha=$sha }
         }
     }
+
+    AfterAll { Remove-Item -LiteralPath (Split-Path -Parent (Split-Path -Parent $script:updaterPath)) -Recurse -Force -ErrorAction SilentlyContinue }
 
     It 'rolls back byte-preserved user state when the post-update health check fails' {
         $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('NexRoute health rollback Тест '+[guid]::NewGuid().ToString('N'))

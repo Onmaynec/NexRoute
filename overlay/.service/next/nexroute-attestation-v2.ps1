@@ -134,8 +134,13 @@ function Install-NrSignedValidationReport {
     $installedJson=Join-Path $serviceDirectory 'release-validation.json'
     $installedMarkdown=Join-Path $serviceDirectory 'release-validation.md'
     $receiptPath=$installedJson+'.attestation-receipt.json'
-    Write-NrAttestationUtf8File -Path $installedJson -Content (Get-Content -LiteralPath $JsonPath -Raw -Encoding UTF8)
-    Write-NrAttestationUtf8File -Path $installedMarkdown -Content (Get-Content -LiteralPath $MarkdownPath -Raw -Encoding UTF8)
+    foreach ($pair in @(@($JsonPath,$installedJson),@($MarkdownPath,$installedMarkdown))) {
+        $temporary=$pair[1]+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+        try {
+            Copy-Item -LiteralPath $pair[0] -Destination $temporary -Force
+            Move-Item -LiteralPath $temporary -Destination $pair[1] -Force
+        } finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
+    }
     $receipt=[ordered]@{
         schemaVersion=1
         verified=$true

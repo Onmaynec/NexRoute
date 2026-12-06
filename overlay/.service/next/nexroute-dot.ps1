@@ -169,21 +169,66 @@ function Get-NrDotRuntimeDirectory {
     return $path
 }
 
+function Get-NrDotTaskName074 {
+    param([string]$Root)
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try { $id=[BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Root).TrimEnd('\','/').ToLowerInvariant()))).Replace('-','').Substring(0,24) }
+    finally { $hash.Dispose() }
+    return "NexRoute DoT Resolver $id"
+}
+
+function Read-NrDotIdentity074 {
+    param([string]$Root)
+    $path=Join-Path $Root '.service/dot/resolver-identity.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    $identity=Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    $expectedRoot=[IO.Path]::GetFullPath((Join-Path $Root '.service/tools/dnsproxy')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
+    $executable=[IO.Path]::GetFullPath([string]$identity.executable)
+    if ([int]$identity.schemaVersion -ne 1 -or [int]$identity.pid -le 0 -or
+        -not $executable.StartsWith($expectedRoot,[StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetFileName($executable) -ine 'dnsproxy.exe') { throw 'Resolver identity does not belong to this installation.' }
+    return $identity
+}
+
 function Stop-NrDotRuntime {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Root,[switch]$KeepTask)
     $runtime=Get-NrDotRuntimeDirectory -Root $Root
     $pidPath=Join-Path $runtime 'dnsproxy.pid'
-    if (Test-Path -LiteralPath $pidPath -PathType Leaf) {
-        try {
-            $resolverPid=[int](Get-Content -LiteralPath $pidPath -Raw).Trim()
-            if ($resolverPid -gt 0) { Stop-Process -Id $resolverPid -Force -ErrorAction SilentlyContinue }
-        } catch { }
-        Remove-Item -LiteralPath $pidPath -Force -ErrorAction SilentlyContinue
+    $identityPath=Join-Path $runtime 'resolver-identity.json'
+    $identity=Read-NrDotIdentity074 -Root $Root
+    if (-not $identity -and (Test-Path -LiteralPath $pidPath -PathType Leaf)) {
+        $legacyPid=0
+        if (-not [int]::TryParse((Get-Content -LiteralPath $pidPath -Raw).Trim(),[ref]$legacyPid)) { throw 'Legacy DNS resolver PID is invalid; inspect the resolver manually.' }
+        if ($legacyPid -gt 0 -and (Get-Process -Id $legacyPid -ErrorAction SilentlyContinue)) { throw 'Legacy DNS resolver has no verified identity. Stop it manually before continuing.' }
+    }
+    if ($identity) {
+        $process=Get-Process -Id ([int]$identity.pid) -ErrorAction SilentlyContinue
+        if ($process) {
+            try {
+                if (-not $process.HasExited) {
+                    $null=$process.Handle
+                    $expected=if ($identity.startedUtc -is [datetime]) { $identity.startedUtc.ToUniversalTime() } else { [datetime]::Parse([string]$identity.startedUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
+                    if ($process.StartTime.ToUniversalTime() -ne $expected -or
+                        -not [string]::Equals($process.Path,[string]$identity.executable,[StringComparison]::OrdinalIgnoreCase)) { throw 'Resolver process identity changed; refusing to terminate.' }
+                    $process.Kill()
+                    if (-not $process.WaitForExit(5000)) { throw 'DNS resolver did not stop.' }
+                }
+            } finally { $process.Dispose() }
+        }
     }
     if (-not $KeepTask -and $env:OS -eq 'Windows_NT') {
-        Unregister-ScheduledTask -TaskName 'NexRoute DoT Resolver' -Confirm:$false -ErrorAction SilentlyContinue
+        $taskName=Get-NrDotTaskName074 -Root $Root
+        $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($task) {
+            $expectedRoot=[IO.Path]::GetFullPath((Join-Path $Root '.service/tools/dnsproxy')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
+            foreach ($action in @($task.Actions)) {
+                if (-not ([IO.Path]::GetFullPath([string]$action.Execute)).StartsWith($expectedRoot,[StringComparison]::OrdinalIgnoreCase)) { throw 'Resolver task ownership could not be verified.' }
+            }
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
+        }
     }
+    Remove-Item -LiteralPath $pidPath,$identityPath -Force -ErrorAction SilentlyContinue
 }
 
 function Register-NrDotRuntimeTask {
@@ -193,19 +238,32 @@ function Register-NrDotRuntimeTask {
     $action=New-ScheduledTaskAction -Execute $Executable -Argument $quoted -WorkingDirectory $Root
     $trigger=New-ScheduledTaskTrigger -AtLogOn
     $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
-    Register-ScheduledTask -TaskName 'NexRoute DoT Resolver' -Action $action -Trigger $trigger -Settings $settings -RunLevel Highest -Force | Out-Null
-    return 'NexRoute DoT Resolver'
+    $taskName=Get-NrDotTaskName074 -Root $Root
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -RunLevel Highest -Force | Out-Null
+    return $taskName
 }
 
 function Start-NrDotRuntime {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string[]]$Arguments)
     Stop-NrDotRuntime -Root $Root
-    $process=Start-Process -FilePath $Executable -ArgumentList $Arguments -WorkingDirectory $Root -WindowStyle Hidden -PassThru
     $runtime=Get-NrDotRuntimeDirectory -Root $Root
-    [IO.File]::WriteAllText((Join-Path $runtime 'dnsproxy.pid'),[string]$process.Id,[Text.Encoding]::ASCII)
-    Register-NrDotRuntimeTask -Root $Root -Executable $Executable -Arguments $Arguments | Out-Null
-    return [pscustomobject]@{ pid=$process.Id; executable=$Executable; arguments=$Arguments }
+    $process=Start-Process -FilePath $Executable -ArgumentList $Arguments -WorkingDirectory $Root -WindowStyle Hidden -PassThru
+    try {
+        $null=$process.Handle
+        $identity=[ordered]@{schemaVersion=1;pid=$process.Id;startedUtc=$process.StartTime.ToUniversalTime().ToString('o');executable=[IO.Path]::GetFullPath($Executable);arguments=@($Arguments)}
+        $identityPath=Join-Path $runtime 'resolver-identity.json'
+        $temporary=$identityPath+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+        [IO.File]::WriteAllText($temporary,($identity | ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $temporary -Destination $identityPath -Force
+        [IO.File]::WriteAllText((Join-Path $runtime 'dnsproxy.pid'),[string]$process.Id,[Text.Encoding]::ASCII)
+        Register-NrDotRuntimeTask -Root $Root -Executable $Executable -Arguments $Arguments | Out-Null
+        return [pscustomobject]$identity
+    } catch {
+        if (-not $process.HasExited) { $process.Kill(); $null=$process.WaitForExit(5000) }
+        Remove-Item -LiteralPath (Join-Path $runtime 'dnsproxy.pid'),(Join-Path $runtime 'resolver-identity.json') -Force -ErrorAction SilentlyContinue
+        throw
+    } finally { $process.Dispose() }
 }
 
 function Test-NrDotResolver {
@@ -249,6 +307,8 @@ function Invoke-NrDotTransaction {
         [scriptblock]$SnapshotRestorer,
         [scriptblock]$RuntimeStopper
     )
+    $previousResolver=$null
+    if (-not $RuntimeStarter) { $previousResolver=Read-NrDotIdentity074 -Root $Root }
     $snapshot=if ($SnapshotReader) { & $SnapshotReader $Adapters } else { Get-NrDnsAdapterSnapshot -Adapters $Adapters }
     $snapshotPath=Save-NrDnsAdapterSnapshot -Root $Root -Snapshot $snapshot
     Write-NrDotTransactionRecord -Root $Root -Status 'verifying' -Provider $Provider -SnapshotPath $snapshotPath -Probe $null -Runtime $null -Message 'Starting local DNS-over-TLS resolver.' | Out-Null
@@ -273,9 +333,19 @@ function Invoke-NrDotTransaction {
     } catch {
         $failure=$_.Exception.Message
         try {
+            if ($previousResolver) {
+                Stop-NrDotRuntime -Root $Root
+                Start-NrDotRuntime -Root $Root -Executable ([string]$previousResolver.executable) -Arguments ([string[]]$previousResolver.arguments) | Out-Null
+                if (-not (Test-NrDotResolver -Server '127.0.0.1').ok) { throw 'Previous resolver did not recover.' }
+            }
             if ($SnapshotRestorer) { & $SnapshotRestorer $snapshot } else { Restore-NrDnsAdapterSnapshot -Snapshot $snapshot }
-        } finally {
-            if ($RuntimeStopper) { & $RuntimeStopper $Root } else { Stop-NrDotRuntime -Root $Root }
+            if (-not $previousResolver) {
+                if ($RuntimeStopper) { & $RuntimeStopper $Root } else { Stop-NrDotRuntime -Root $Root }
+            }
+        } catch {
+            $message=$failure+' DNS rollback failed: '+$_.Exception.Message
+            Write-NrDotTransactionRecord -Root $Root -Status 'rollback-failed' -Provider $Provider -SnapshotPath $snapshotPath -Probe $null -Runtime $runtime -Message $message | Out-Null
+            throw $message
         }
         $message=$failure+' Previous DNS settings were restored.'
         Write-NrDotTransactionRecord -Root $Root -Status 'rolled-back' -Provider $Provider -SnapshotPath $snapshotPath -Probe $null -Runtime $runtime -Message $message | Out-Null
@@ -306,8 +376,21 @@ if (-not $script:NrLegacySetDnsProvider) { $script:NrLegacySetDnsProvider=${func
 function Set-NrDnsProvider {
     param([Parameter(Mandatory)]$Provider,[Parameter(Mandatory)][object[]]$Adapters,[ValidateSet('system','plain','doh','dot')][string]$Encryption='plain')
     if ($Encryption -eq 'dot') { return Enable-NrDnsOverTls -Provider $Provider -Adapters $Adapters }
-    Stop-NrDotRuntime -Root $script:NrRoot
-    return & $script:NrLegacySetDnsProvider -Provider $Provider -Adapters $Adapters -Encryption $Encryption
+    $snapshot=@(Get-NrDnsAdapterSnapshot -Adapters $Adapters)
+    try {
+        # Keep a running DoT resolver available as long as adapters might still point to it.
+        & $script:NrLegacySetDnsProvider -Provider $Provider -Adapters $Adapters -Encryption $Encryption
+        $answer=@(Resolve-DnsName -Name 'example.com' -DnsOnly -ErrorAction Stop)
+        if ($answer.Count -eq 0) { throw 'DNS resolution failed after provider change.' }
+    } catch {
+        $failure=$_.Exception.Message
+        try { Restore-NrDnsAdapterSnapshot -Snapshot $snapshot }
+        catch { throw "$failure; DNS rollback failed: $($_.Exception.Message)" }
+        throw $failure
+    }
+    # Other adapters can still use loopback; never stop a shared active resolver.
+    $loopback=@(Get-DnsClientServerAddress -ErrorAction Stop | Where-Object { @($_.ServerAddresses) -contains '127.0.0.1' -or @($_.ServerAddresses) -contains '::1' })
+    if ($loopback.Count -eq 0) { Stop-NrDotRuntime -Root $script:NrRoot }
 }
 
 function Show-NrDnsProviderMenu {

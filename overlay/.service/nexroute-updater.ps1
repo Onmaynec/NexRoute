@@ -25,7 +25,12 @@ $versionPath = Join-Path $serviceDirectory 'version.txt'
 $statePath = Join-Path $serviceDirectory 'update-state.json'
 $autoFlagPath = Join-Path $Root 'utils\check_updates.enabled'
 $languagePath = Join-Path $serviceDirectory 'language.txt'
-$backupRoot = Join-Path (Split-Path -Parent $Root) 'NexRoute-backups'
+$rootIdentity = $Root
+if ($env:OS -eq 'Windows_NT') { $rootIdentity=$rootIdentity.ToLowerInvariant() }
+$rootHasher=[Security.Cryptography.SHA256]::Create()
+try { $installationId=[BitConverter]::ToString($rootHasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($rootIdentity))).Replace('-','').ToLowerInvariant() }
+finally { $rootHasher.Dispose() }
+$backupRoot = Join-Path (Join-Path (Split-Path -Parent $Root) 'NexRoute-backups') $installationId
 $repository = 'Onmaynec/NexRoute'
 $releaseApi = "https://api.github.com/repos/$repository/releases/latest"
 $workingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('nexroute-update-{0}' -f [guid]::NewGuid().ToString('N'))
@@ -33,6 +38,9 @@ $mutex = $null
 $mutexAcquired = $false
 . (Join-Path $PSScriptRoot 'next/nexroute-runtime-safety.ps1')
 . (Join-Path $PSScriptRoot 'next/nexroute-workers.ps1')
+. (Join-Path $PSScriptRoot 'next/nexroute-portable-verifier.ps1')
+. (Join-Path $PSScriptRoot 'next/nexroute-attestation-v2.ps1')
+. (Join-Path $PSScriptRoot 'next/nexroute-update-evidence-074.ps1')
 $script:NrRuntimeBefore073=$null
 
 function Get-NexRoutePropertyValue {
@@ -50,11 +58,11 @@ function Write-NexRouteUtf8Json {
         New-Item -ItemType Directory -Path $parent -Force | Out-Null
     }
     $jsonText = $Value | ConvertTo-Json -Depth 20
-    [System.IO.File]::WriteAllText(
-        $Path,
-        $jsonText + [Environment]::NewLine,
-        (New-Object System.Text.UTF8Encoding($false))
-    )
+    $temporary=$Path+'.tmp-'+[guid]::NewGuid().ToString('N')
+    try {
+        [IO.File]::WriteAllText($temporary,$jsonText+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $temporary -Destination $Path -Force
+    } finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
 }
 
 function Get-NexRouteCurrentVersion {
@@ -184,6 +192,7 @@ function Get-NexRouteLatestRelease {
 
     return [pscustomobject]@{
         Version = $latestVersion
+        RawRelease = $release
         Tag = $tag
         ArchiveName = $archiveName
         ChecksumName = $checksumName
@@ -254,8 +263,33 @@ function Get-NexRoutePackageRoot {
         '.service/nexroute-updater.ps1',
         '.service/upstream-lock.json',
         '.service/patch-report.json',
-        '.service/i18n/nexroute-pages-update.ps1'
+        '.service/i18n/nexroute-pages-update.ps1',
+        'bin/winws.exe'
     )
+    if ([version]$ExpectedVersion -ge [version]'0.7.4') {
+        $required += @(
+        'service.bat','nexroute.bat','nexroute-update.cmd','nexroute-tray.cmd','nexroute-tray-install.cmd','nexroute-validation.cmd',
+        '.service/legacy-service.bat','.service/nexroute-console.ps1','.service/nexroute-monitor.ps1','.service/nexroute-tray.ps1',
+        '.service/nexroute-updater.ps1','.service/nexroute-updater-entry.ps1','.service/nexroute-runtime-action.ps1','.service/nexroute-worker-host.ps1','.service/portable-tools.json',
+        '.service/native/NexRoute.Tray.exe','.service/native/NexRoute.Notifier.exe','.service/native/NexRoute.Dashboard.exe','.service/native/NexRoute.Validation.exe',
+        '.service/next/nexroute-common.ps1','.service/next/nexroute-strategies.ps1','.service/next/nexroute-runtime-safety.ps1',
+        '.service/next/nexroute-network.ps1','.service/next/nexroute-diagnostics.ps1','.service/next/nexroute-management.ps1',
+        '.service/next/nexroute-update.ps1','.service/next/nexroute-workers.ps1','.service/next/nexroute-worker-scopes-072.ps1','.service/next/nexroute-worker-plans.ps1',
+        '.service/next/nexroute-runtime-extensions.ps1','.service/next/nexroute-portable-verifier.ps1','.service/next/nexroute-attestation-v2.ps1',
+        '.service/next/nexroute-dot.ps1','.service/next/nexroute-dot-snapshot-v2.ps1','.service/next/nexroute-tray-install.ps1',
+        '.service/next/nexroute-notifications.ps1','.service/next/nexroute-network-profiles-v2.ps1','.service/next/nexroute-network-profiles-v2-fixes.ps1',
+        '.service/next/nexroute-repair-v2.ps1','.service/next/nexroute-repair-v2-fixes.ps1',
+        '.service/next/nexroute-strategy-builder-v2.ps1','.service/next/nexroute-strategy-builder-v2-fixes.ps1',
+        '.service/next/nexroute-strategy-manifest.ps1','.service/strategy-manifest.json',
+        '.service/next/nexroute-diagnostics-071.ps1','.service/next/nexroute-worker-ui-072.ps1',
+        '.service/strategy-refresh-report.json',
+        '.service/next/nexroute-ipv6-runtime-v2.ps1','.service/next/nexroute-ipv6-runtime-v2-fixes.ps1','.service/next/nexroute-family-probe.ps1',
+        '.service/next/nexroute-media.ps1','.service/next/nexroute-strategy-lab-v2.ps1','.service/next/nexroute-strategy-lab-classic.ps1',
+        '.service/next/nexroute-update-transaction.ps1','.service/next/nexroute-diagnostics-fixes.ps1','utils/test zapret.ps1',
+        '.service/next/nexroute-update-evidence-074.ps1','bin/WinDivert.dll','bin/WinDivert64.sys','bin/winws.exe',
+        'NexRoute.lnk','.service/nexroute.ico','.service/nexroute-ui.ps1','.service/nexroute-services.ps1','.service/services.json','.service/services-state.json','.service/i18n/ru.json','.service/i18n/en.json','.service/i18n/nexroute-theme.ps1','.service/i18n/nexroute-pages.ps1','.service/i18n/nexroute-services-ui.ps1','.service/language.txt','assets/nexroute-mark.svg','docs/SERVICES.md','NEXROUTE_BUILD_INFO.txt','.service/next/nexroute-dot-bootstrap.ps1','.service/next/nexroute-hotfix-062.ps1'
+        )
+    }
     foreach ($relativePath in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $packageRoot $relativePath) -PathType Leaf)) {
             throw "Downloaded package is incomplete. Missing: $relativePath"
@@ -282,6 +316,14 @@ function Get-NexRoutePackageRoot {
         throw "Downloaded package contains $($strategies.Count) strategies, but its patch report requires $expectedStrategyCount."
     }
 
+    if ([version]$ExpectedVersion -eq [version]'0.7.4') {
+        if ($targetCount -ne 24) { throw 'NexRoute 0.7.4 requires 24 upstream patch targets.' }
+        . (Join-Path $PSScriptRoot 'next/nexroute-strategy-manifest.ps1')
+        $manifest=Read-NrStrategyManifest -Path (Join-Path $packageRoot '.service/strategy-manifest.json') -PayloadRoot $packageRoot
+        if (@($manifest.Catalog).Count -ne 21) { throw 'NexRoute strategy manifest is incomplete.' }
+        $serviceManifest=Get-Content -LiteralPath (Join-Path $packageRoot '.service/services.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ([int]$serviceManifest.schemaVersion -ne 2 -or @($serviceManifest.services).Count -ne 15 -or @($serviceManifest.services.id | Sort-Object -Unique).Count -ne 15) { throw 'NexRoute service manifest is incomplete.' }
+    }
     return $packageRoot
 }
 
@@ -324,9 +366,15 @@ function Get-NexRouteVerifiedPackage {
         throw "NexRoute package SHA-256 mismatch. Expected $expectedSha256, got $actualSha256."
     }
 
-    Expand-Archive -LiteralPath $archivePath -DestinationPath $extractDirectory -Force
+    $download={ param($asset,$destination) Receive-NexRouteReleaseAsset -Asset $asset -Destination $destination }
+    $evidence=Confirm-NrUpdateEvidence074 -Release $Release.RawRelease -ArchivePath $archivePath -ChecksumPath $checksumPath -EvidenceDirectory (Join-Path $workingRoot 'evidence') -ManifestPath (Join-Path $PSScriptRoot 'portable-tools.json') -Download $download
+
+    Expand-NrPortableToolArchive -ArchivePath $archivePath -Destination $extractDirectory | Out-Null
     $packageRoot = Get-NexRoutePackageRoot -ExtractDirectory $extractDirectory -ExpectedVersion $Release.Version
 
+    if ($evidence) {
+        Install-NrSignedValidationReport -Root $packageRoot -JsonPath $evidence.json -MarkdownPath $evidence.markdown -Validation $evidence.validation -Verifier $evidence.verifier -VerifiedSubjects $evidence.subjects -SourceAssetName $evidence.sourceAsset | Out-Null
+    }
     return [pscustomobject]@{
         Root = $packageRoot
         Archive = $archivePath
@@ -344,7 +392,12 @@ function Copy-NexRouteDirectoryContents {
         New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     }
     foreach ($item in @(Get-ChildItem -LiteralPath $Source -Force -ErrorAction Stop)) {
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Refusing to copy reparse point: $($item.Name)" }
         $target = Join-Path $Destination $item.Name
+        if (Test-Path -LiteralPath $target) {
+            $targetItem=Get-Item -LiteralPath $target -Force
+            if (($targetItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Refusing to overwrite reparse point: $($item.Name)" }
+        }
         if ($item.PSIsContainer) {
             if (-not (Test-Path -LiteralPath $target -PathType Container)) {
                 New-Item -ItemType Directory -Path $target -Force | Out-Null
@@ -366,6 +419,9 @@ function Copy-NexRoutePreservedState {
         '.service/custom-services.json',
         '.service/user-list-integrity.json',
         '.service/monitor-state.json',
+        '.service/ui-settings.json',
+        '.service/network-profiles-v2.json',
+        '.service/dot',
         '.service/history',
         '.service/logs',
         '.service/profiles',
@@ -437,19 +493,87 @@ function New-NexRouteBackup {
         [Parameter(Mandatory)][string]$ToVersion,
         [string]$Prefix = 'update'
     )
-    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
-    $name = '{0}-{1}-to-{2}-{3}' -f $Prefix, $FromVersion, $ToVersion, [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
+    foreach ($directory in @((Split-Path -Parent $backupRoot),$backupRoot)) {
+        if (Test-Path -LiteralPath $directory) {
+            if (((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Backup store is a reparse point.' }
+        }
+        else { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
+    }
+    $name = '{0}-{1}-to-{2}-{3}' -f $Prefix, $FromVersion, $ToVersion, ([DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fffffff')+'-'+[guid]::NewGuid().ToString('N'))
     $path = Join-Path $backupRoot $name
     New-Item -ItemType Directory -Path $path -Force | Out-Null
+    Assert-NrTreeNoReparse074 -Path $Root
     Copy-NexRouteDirectoryContents -Source $Root -Destination $path
+    $files=@(Get-ChildItem -LiteralPath $path -File -Recurse -Force | ForEach-Object {
+        [pscustomobject]@{path=$_.FullName.Substring($path.Length).TrimStart('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}
+    })
+    Write-NexRouteUtf8Json -Path ($path+'.json') -Value ([ordered]@{schemaVersion=1;installationId=$installationId;fromVersion=$FromVersion;toVersion=$ToVersion;files=$files})
     return $path
+}
+
+function Assert-NexRouteBackupOwnership {
+    param([Parameter(Mandatory)][string]$Path)
+    $full=[IO.Path]::GetFullPath($Path)
+    if ((Split-Path -Parent $full) -ne [IO.Path]::GetFullPath($backupRoot)) { throw 'Backup is outside the installation backup store.' }
+    foreach ($directory in @((Split-Path -Parent $backupRoot),$backupRoot,$full,($full+'.json'))) {
+        if (((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Backup store contains a reparse point.' }
+    }
+    $record=Get-Content -LiteralPath ($full+'.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([int]$record.schemaVersion -ne 1 -or [string]$record.installationId -ne $installationId) { throw 'Backup ownership is invalid.' }
+    return $record
+}
+
+function Assert-NrTreeNoReparse074 {
+    param([string]$Path)
+    $item=Get-Item -LiteralPath $Path -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Refusing to operate on a reparse point.' }
+    if ($item.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $Path -Force)) { Assert-NrTreeNoReparse074 -Path $child.FullName }
+    }
+}
+
+function Restore-NexRouteExactBackup {
+    param([Parameter(Mandatory)][string]$Source)
+    $record=Assert-NexRouteBackupOwnership -Path $Source
+    Assert-NrTreeNoReparse074 -Path $Source
+    Assert-NrTreeNoReparse074 -Path $Root
+    $actualFiles=@(Get-ChildItem -LiteralPath $Source -File -Recurse -Force)
+    if ($actualFiles.Count -ne @($record.files).Count) { throw 'Backup file count mismatch.' }
+    $expected=@{}
+    foreach ($entry in @($record.files)) {
+        if ($expected.ContainsKey([string]$entry.path)) { throw 'Duplicate backup manifest path.' }
+        $expected[[string]$entry.path]=[string]$entry.sha256
+    }
+    foreach ($file in $actualFiles) {
+        $relative=$file.FullName.Substring($Source.Length).TrimStart('\','/')
+        if (-not $expected.ContainsKey($relative) -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $expected[$relative]) { throw 'Backup file integrity mismatch.' }
+    }
+    function Restore-NrTree074 {
+        param([string]$From,[string]$To)
+        foreach ($item in @(Get-ChildItem -LiteralPath $To -Force)) {
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Cannot restore through a reparse point.' }
+            $original=Join-Path $From $item.Name
+            if (-not (Test-Path -LiteralPath $original)) {
+                Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
+            } else {
+                $sourceItem=Get-Item -LiteralPath $original -Force
+                if ($sourceItem.PSIsContainer -ne $item.PSIsContainer) { Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop }
+                elseif ($item.PSIsContainer) { Restore-NrTree074 -From $original -To $item.FullName }
+            }
+        }
+    }
+    Restore-NrTree074 -From $Source -To $Root
+    Copy-NexRouteDirectoryContents -Source $Source -Destination $Root
 }
 
 function Limit-NexRouteBackups {
     if (-not (Test-Path -LiteralPath $backupRoot -PathType Container)) { return }
-    $backups = @(Get-ChildItem -LiteralPath $backupRoot -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)
+    $backups = @(Get-ChildItem -LiteralPath $backupRoot -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath ($_.FullName+'.json') -PathType Leaf } | Sort-Object LastWriteTimeUtc -Descending)
     foreach ($backup in @($backups | Select-Object -Skip 4)) {
-        Remove-Item -LiteralPath $backup.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        Assert-NexRouteBackupOwnership -Path $backup.FullName | Out-Null
+        Assert-NrTreeNoReparse074 -Path $backup.FullName
+        Remove-Item -LiteralPath $backup.FullName -Recurse -Force -ErrorAction Stop
+        Remove-Item -LiteralPath ($backup.FullName+'.json') -Force -ErrorAction Stop
     }
 }
 
@@ -523,6 +647,7 @@ function Install-NexRouteVerifiedPackage {
     $currentVersion = Get-NexRouteCurrentVersion
     $currentSemantic = ConvertTo-NexRouteVersion -Value $currentVersion
     $targetSemantic = ConvertTo-NexRouteVersion -Value $Release.Version
+    if ($targetSemantic -lt $currentSemantic) { throw 'Downgrade requires an owned backup, not a release install.' }
     if (-not $Force -and $targetSemantic -le $currentSemantic) {
         return [pscustomobject]@{
             Status = 'current'
@@ -540,6 +665,8 @@ function Install-NexRouteVerifiedPackage {
     Copy-NexRoutePreservedState -Destination $preserveDirectory
     $backupPath = New-NexRouteBackup -FromVersion $currentVersion -ToVersion $Release.Version
     $wasRunning = Stop-NexRouteRuntime
+    $journalPath=Join-Path $backupRoot 'pending-update.json'
+    Write-NexRouteUtf8Json -Path $journalPath -Value ([ordered]@{schemaVersion=1;installationId=$installationId;backupPath=$backupPath;fromVersion=$currentVersion;toVersion=$Release.Version;wasRunning=$wasRunning;runtimeBefore=$script:NrRuntimeBefore073})
 
     try {
         Copy-NexRouteDirectoryContents -Source $VerifiedPackage.Root -Destination $Root
@@ -559,7 +686,8 @@ function Install-NexRouteVerifiedPackage {
         $State.lastBackupPath = $backupPath
         $State.lastPackageSha256 = $VerifiedPackage.Sha256
         Save-NexRouteUpdateState -State $State
-        Limit-NexRouteBackups
+        Remove-Item -LiteralPath $journalPath -Force
+        try { Limit-NexRouteBackups } catch { Write-Warning ('Backup rotation failed: '+$_.Exception.Message) }
 
         return [pscustomobject]@{
             Status = 'updated'
@@ -574,10 +702,10 @@ function Install-NexRouteVerifiedPackage {
         $failure=$_.Exception.Message
         try {
             Stop-NrOwnedRuntime073 -Root $Root
-            Copy-NexRouteDirectoryContents -Source $backupPath -Destination $Root
-            Restore-NexRoutePreservedState -Source $preserveDirectory
+            Restore-NexRouteExactBackup -Source $backupPath
             if ((Get-NexRouteCurrentVersion) -ne $currentVersion) { throw 'Restored version does not match the backup.' }
             [void](Start-NexRouteRuntime -WasRunning $wasRunning)
+            Remove-Item -LiteralPath $journalPath -Force
         } catch { throw "Update failed: $failure; automatic rollback failed: $($_.Exception.Message)" }
         throw "Update failed and the previous package was restored: $failure"
     }
@@ -640,13 +768,14 @@ function Invoke-NexRouteRollbackCore073 {
         throw 'No NexRoute update backups are available.'
     }
     $backup = @(Get-ChildItem -LiteralPath $backupRoot -Directory -ErrorAction Stop |
-        Where-Object { $_.Name -like 'update-*' } |
+        Where-Object { $_.Name -like 'update-*' -and (Test-Path -LiteralPath ($_.FullName+'.json') -PathType Leaf) } |
         Sort-Object LastWriteTimeUtc -Descending |
         Select-Object -First 1)
     if ($backup.Count -ne 1) {
         throw 'No NexRoute update backups are available.'
     }
 
+    Assert-NexRouteBackupOwnership -Path $backup[0].FullName | Out-Null
     $backupVersionPath = Join-Path $backup[0].FullName '.service\version.txt'
     if (-not (Test-Path -LiteralPath $backupVersionPath -PathType Leaf)) {
         throw 'The latest update backup is incomplete.'
@@ -654,11 +783,13 @@ function Invoke-NexRouteRollbackCore073 {
     $backupVersion = (Get-Content -LiteralPath $backupVersionPath -Raw -Encoding UTF8).Trim()
     [void](ConvertTo-NexRouteVersion -Value $backupVersion)
     $currentVersion = Get-NexRouteCurrentVersion
-    $wasRunning = Stop-NexRouteRuntime
     $safetyPath = New-NexRouteBackup -FromVersion $currentVersion -ToVersion $backupVersion -Prefix 'rollback-safety'
+    $wasRunning = Stop-NexRouteRuntime
+    $journalPath=Join-Path $backupRoot 'pending-update.json'
+    Write-NexRouteUtf8Json -Path $journalPath -Value ([ordered]@{schemaVersion=1;installationId=$installationId;backupPath=$safetyPath;fromVersion=$currentVersion;toVersion=$backupVersion;wasRunning=$wasRunning;runtimeBefore=$script:NrRuntimeBefore073})
 
     try {
-        Copy-NexRouteDirectoryContents -Source $backup[0].FullName -Destination $Root
+        Restore-NexRouteExactBackup -Source $backup[0].FullName
         $restoredVersion = Get-NexRouteCurrentVersion
         if ($restoredVersion -ne $backupVersion) {
             throw "Rollback validation failed. Expected $backupVersion, got $restoredVersion."
@@ -670,7 +801,8 @@ function Invoke-NexRouteRollbackCore073 {
         $restoredState.lastUpdateUtc = [DateTime]::UtcNow.ToString('o')
         $restoredState.lastBackupPath = $safetyPath
         Save-NexRouteUpdateState -State $restoredState
-        Limit-NexRouteBackups
+        Remove-Item -LiteralPath $journalPath -Force
+        try { Limit-NexRouteBackups } catch { Write-Warning ('Backup rotation failed: '+$_.Exception.Message) }
         return [pscustomobject]@{
             Status = 'rolled-back'
             CurrentVersion = $restoredVersion
@@ -684,9 +816,10 @@ function Invoke-NexRouteRollbackCore073 {
         $failure=$_.Exception.Message
         try {
             Stop-NrOwnedRuntime073 -Root $Root
-            Copy-NexRouteDirectoryContents -Source $safetyPath -Destination $Root
+            Restore-NexRouteExactBackup -Source $safetyPath
             if ((Get-NexRouteCurrentVersion) -ne $currentVersion) { throw 'Safety backup version mismatch.' }
             [void](Start-NexRouteRuntime -WasRunning $wasRunning)
+            Remove-Item -LiteralPath $journalPath -Force
         } catch { throw "Rollback failed: $failure; safety restoration failed: $($_.Exception.Message)" }
         throw "Rollback failed and the current package was restored: $failure"
     }
@@ -790,7 +923,6 @@ try {
         throw "NexRoute service directory was not found: $serviceDirectory"
     }
 
-    $state = Read-NexRouteUpdateState
     $mutexSeed = [System.Text.Encoding]::UTF8.GetBytes($Root.ToLowerInvariant())
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { $mutexHash = ([BitConverter]::ToString($sha.ComputeHash($mutexSeed))).Replace('-', '').Substring(0, 24) }
@@ -802,6 +934,21 @@ try {
     }
 
     New-Item -ItemType Directory -Path $workingRoot -Force | Out-Null
+    $pending=Join-Path $backupRoot 'pending-update.json'
+    if (Test-Path -LiteralPath $pending -PathType Leaf) {
+        Invoke-NrRuntimeLock073 -Root $Root -Action {
+            $journal=Get-Content -LiteralPath $pending -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ([int]$journal.schemaVersion -ne 1 -or [string]$journal.installationId -ne $installationId) { throw 'Pending update ownership is invalid.' }
+            Assert-NexRouteBackupOwnership -Path ([string]$journal.backupPath) | Out-Null
+            Stop-NrOwnedRuntime073 -Root $Root
+            Restore-NexRouteExactBackup -Source ([string]$journal.backupPath)
+            if ((Get-NexRouteCurrentVersion) -ne [string]$journal.fromVersion) { throw 'Interrupted update recovery version mismatch.' }
+            $script:NrRuntimeBefore073=$journal.runtimeBefore
+            Start-NexRouteRuntime -WasRunning ([bool]$journal.wasRunning) | Out-Null
+            Remove-Item -LiteralPath $pending -Force
+        }
+    }
+    $state=Read-NexRouteUpdateState
 
     switch ($Mode) {
         'Status' {
