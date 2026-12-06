@@ -32,7 +32,8 @@ function Get-NrWorkerStrategyCandidates {
     param(
         [Parameter(Mandatory)][string]$SelectedName,
         [Parameter(Mandatory)][System.IO.FileInfo[]]$Strategies,
-        [int]$Maximum=3
+        [int]$Maximum=3,
+        $EvidenceRun
     )
     $lookup=@{}
     foreach ($strategy in $Strategies) {
@@ -59,7 +60,7 @@ function Get-NrWorkerStrategyCandidates {
     }.GetNewClosure()
     & $addCandidate $lookup[$selectedKey]
 
-    $run=Get-NrLatestLabRun -ForRecommendation
+    $run=if($PSBoundParameters.ContainsKey('EvidenceRun')){$EvidenceRun}else{Get-NrLatestLabRun -ForRecommendation}
     if ($run -and $run.results) {
         foreach ($result in @($run.results | Sort-Object score -Descending)) {
             # Only eligible, current evidence can authorize failover.
@@ -123,11 +124,12 @@ function New-NrServiceWorkerConfiguration {
     if (-not (Test-Path -LiteralPath $winws -PathType Leaf)) { throw "winws.exe is missing: $winws" }
 
     $services=New-Object 'System.Collections.Generic.List[object]'
+    $evidence=Get-NrLatestLabRun -ForRecommendation
     foreach ($entry in $entries) {
         $serviceId=ConvertTo-NrWorkerId ([string]$entry.serviceId)
         if (-not $definitionMap.ContainsKey($serviceId)) { throw "Unknown Service Matrix id in per-service mapping: $serviceId" }
         $filterFiles=Assert-NrServiceFilterFiles -ServiceId $serviceId
-        $candidates=Get-NrWorkerStrategyCandidates -SelectedName ([string]$entry.strategy) -Strategies $Strategies -Maximum $MaximumStrategiesPerService
+        $candidates=Get-NrWorkerStrategyCandidates -SelectedName ([string]$entry.strategy) -Strategies $Strategies -Maximum $MaximumStrategiesPerService -EvidenceRun $evidence
         $strategyPlans=New-Object 'System.Collections.Generic.List[object]'
         foreach ($candidate in $candidates) {
             $rawCommand=Get-NrStrategyCommand -Path $candidate.FullName
@@ -168,7 +170,8 @@ function New-NrServiceWorkerConfiguration {
     $configuration=[ordered]@{
         schemaVersion=1
         generatedUtc=[DateTime]::UtcNow.ToString('o')
-        generator='NexRoute 0.7.3'
+        generator='NexRoute 0.9.0'
+        evidenceContext=$(if($evidence){[pscustomobject]@{createdUtc=$evidence.createdUtc;contextFingerprint=$evidence.contextFingerprint}}else{$null})
         services=$services.ToArray()
     }
     $plans=New-Object 'System.Collections.Generic.List[object]'

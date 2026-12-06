@@ -176,3 +176,25 @@ function Get-NrInstallationTaskName080 {
     finally { $sha.Dispose() }
     return ($Prefix+' '+$key)
 }
+
+# Read-only shared tray/status contract. A foreign legacy service never grants
+# permission to operate on it; worker mode is not restarted as legacy service.
+function Get-NrRuntimeStatus090 {
+    param([Parameter(Mandatory)][string]$Root)
+    $legacy='unknown'; $total=0; $running=0; $unhealthy=0; $active=0; $known=$false
+    try {
+        $service=Get-CimInstance Win32_Service -Filter "Name='zapret'" -ErrorAction Stop
+        $legacy=if(-not $service){'missing'}elseif(-not(Test-NrOwnedServiceCommand073 -Root $Root -Command ([string]$service.PathName))){'foreign'}elseif($service.State -eq 'Running'){'running'}elseif($service.State -eq 'Stopped'){'stopped'}else{'transition'}
+        $report=Get-NrWorkerRuntimeReport072 -Root $Root
+        $total=[int]$report.total; $running=[int]$report.running; $unhealthy=[int]$report.unhealthy
+        $active=$total-[int]$report.stopped
+        $known=$true
+    } catch { }
+    $mode=if(-not $known){'unknown'}elseif($active -gt 0){'workers'}elseif($legacy -eq 'running'){'legacy'}elseif($legacy -eq 'foreign'){'foreign'}elseif($legacy -eq 'transition'){'transition'}else{'inactive'}
+    return [pscustomobject]@{
+        schemaVersion=1;mode=$mode;legacyState=$legacy;workersTotal=$total;workersRunning=$running;workersUnhealthy=$unhealthy
+        canStart=($known -and $active -eq 0 -and $legacy -eq 'stopped')
+        canStop=($known -and ($running -gt 0 -or $legacy -eq 'running'))
+        canRestart=($known -and $active -eq 0 -and $legacy -eq 'running')
+    }
+}

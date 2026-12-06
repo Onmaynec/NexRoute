@@ -141,6 +141,9 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $packageRoot $relativePath) -PathType Leaf)) { throw "Package finalization failed. Missing: $relativePath" }
     }
 
+    Import-Module (Join-Path $PSScriptRoot 'NexRoute.PackageInventory.psm1') -Force
+    New-NrPackageInventory090 -Root $packageRoot -Version $Version
+    $null=Test-NrPackageInventory090 -Root $packageRoot -Version $Version
     Remove-Item -LiteralPath $zipPath -Force
     if ($checksumPath -and (Test-Path -LiteralPath $checksumPath)) { Remove-Item -LiteralPath $checksumPath -Force }
     Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $zipPath -CompressionLevel Optimal

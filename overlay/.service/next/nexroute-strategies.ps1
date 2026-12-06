@@ -2,6 +2,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'nexroute-runtime-safety.ps1')
 . (Join-Path $PSScriptRoot 'nexroute-workers.ps1')
+. (Join-Path $PSScriptRoot 'nexroute-observability-090.ps1')
 
 function Get-NrStrategies {
     $files = @(Get-ChildItem -LiteralPath $script:NrRoot -Filter '*.bat' -File -ErrorAction SilentlyContinue | Where-Object {
@@ -20,10 +21,10 @@ function Save-NrStrategyHistory {
         timestampUtc = [DateTime]::UtcNow.ToString('o')
         action = $Action
         strategy = $Strategy
-        network = Get-NrActiveNetworkKey
+        network = 'redacted'
     }
     if ($Details) { $entry.details = $Details }
-    Add-Content -LiteralPath (Join-Path $script:NrHistoryDir 'strategy-switches.jsonl') -Value ($entry | ConvertTo-Json -Depth 10 -Compress) -Encoding UTF8
+    try { Write-NrBoundedJsonLine090 -Path (Join-Path $script:NrHistoryDir 'strategy-switches.jsonl') -Line ($entry | ConvertTo-Json -Depth 10 -Compress) } catch { Write-Warning 'NexRoute strategy history could not be written.' }
     Write-NrLog -Level INFO -Message ('Strategy history: ' + $Action) -Data @{ strategy=$Strategy }
 }
 
@@ -49,6 +50,17 @@ function Get-NrLabContextToken080 {
         if ($key.Length -ne 32) { return '' }
         $parts=@($network)
         foreach ($file in @(Get-NrStrategies)) { $parts+=($file.Name+':'+(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) }
+        foreach ($name in @('services.json','strategy-manifest.json','probe-targets.json')) {
+            $manifestPath=Join-Path $script:NrService $name
+            if (Test-Path -LiteralPath $manifestPath -PathType Leaf) { $parts+=($name+':'+(Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash) }
+        }
+        if (Get-Command Get-NrProbeTargets -ErrorAction SilentlyContinue) {
+            $parts+=(@(Get-NrProbeTargets | Sort-Object name | ForEach-Object { [string]$_.name+':'+[string]$_.uri+':'+[string]$_.kind }) -join ';')
+        }
+        $listsPath=Join-Path $script:NrRoot 'lists'
+        if (Test-Path -LiteralPath $listsPath -PathType Container) {
+            foreach($file in @(Get-ChildItem -LiteralPath $listsPath -Filter '*.txt' -File | Sort-Object Name)) { $parts+=($file.Name+':'+(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) }
+        }
         $versionPath=Join-Path $script:NrService 'version.txt'
         if (Test-Path -LiteralPath $versionPath -PathType Leaf) { $parts+=(Get-Content -LiteralPath $versionPath -Raw) }
         $hmac=[Security.Cryptography.HMACSHA256]::new($key)
@@ -60,6 +72,7 @@ function Get-NrLabContextToken080 {
 function Test-NrLabEvidenceCurrent080 {
     param($Run,[string]$ContextToken,[datetime]$Now=[datetime]::UtcNow)
     if (-not $Run -or -not $ContextToken -or -not $Run.PSObject.Properties['contextFingerprint'] -or -not $Run.PSObject.Properties['createdUtc']) { return $false }
+    if ($Run.PSObject.Properties['contextConsistent'] -and -not $Run.contextConsistent) { return $false }
     if ([string]$Run.contextFingerprint -cne $ContextToken) { return $false }
     try { $created=[datetime]$Run.createdUtc; $age=$Now.ToUniversalTime()-$created.ToUniversalTime() }
     catch { return $false }
@@ -388,7 +401,8 @@ function Invoke-NrStrategyLab {
 function Install-NrBestStrategy {
     $run=Get-NrLatestLabRun -ForRecommendation
     if (-not $run -or -not $run.results -or @($run.results).Count -eq 0) {
-        Show-NrMessage -Title (T 'autoBest') -Message (T 'noResults') -Color Yellow
+        $message=if(Get-NrLatestLabRun){T 'labStale090'}else{T 'noResults'}
+        Show-NrMessage -Title (T 'autoBest') -Message $message -Color Yellow
         return
     }
     $best=@($run.results | Sort-Object score -Descending | Where-Object { $_.PSObject.Properties['rankingState'] -and $_.rankingState -eq 'eligible' -and $null -ne $_.score } | Select-Object -First 1)
@@ -538,4 +552,13 @@ function Show-NrCustomStrategyBuilder {
     $validation=Test-NrStrategyConfiguration -Path $target
     if ($validation.Valid) { Show-NrMessage -Title (T 'validateConfig') -Message $target -Color Green }
     else { Show-NrMessage -Title (T 'validateConfig') -Message (($validation.Errors -join [Environment]::NewLine)) -Color Red }
+}
+
+function Test-NrWorkerEvidence090 {
+    param([string]$Root,$Evidence)
+    if (-not $Evidence) { return $false }
+    try {
+        if ([IO.Path]::GetFullPath($Root) -ine [IO.Path]::GetFullPath($script:NrRoot)) { return $false }
+        return (Test-NrLabEvidenceCurrent080 -Run $Evidence -ContextToken (Get-NrLabContextToken080))
+    } catch { return $false }
 }

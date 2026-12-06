@@ -1,4 +1,4 @@
-# Архитектура NexRoute 0.8.0 🏗️
+# Архитектура NexRoute 0.9.0 🏗️
 
 ## Принцип
 
@@ -301,3 +301,11 @@ Flowseal update requires a dedicated PR:
 ## Runtime Architecture 0.8.0
 
 Supervisor делает сетевые пробы вне общего mutex и применяет переход под ним только при совпадении revision, PID и поколения. После трёх последовательных переключений worker переходит в failed; три успешных пробы сбрасывают счётчик. Ошибка регистрации запущенного процесса инициирует компенсирующую остановку.
+
+## Quality & Observability 0.9.0
+
+JSONL журнала, strategy-switches и мониторинга ограничиваются 4 MiB на файл (активный плюс три ротации); запись сериализуется установочным mutex, oversized record отклоняется. Самые старые ротации удаляются при записи; активный oversized legacy log переносит ограниченный хвост целых строк. История Lab ограничена 30 временными парами JSON/CSV и 64 MiB, кроме самой свежей пары. Сохраните нужные старые отчёты до обновления. Резервные копии, recovery и произвольные пользовательские имена не затрагиваются. Это локальная retention policy, не измерение реальной сетевой нагрузки.
+
+Tray использует JSON-контракт `nexroute-runtime-action.ps1 -Action Status`: режим, состояние legacy, running/total/unhealthy workers и допустимые операции. Нативный Tray запрашивает его асинхронно с timeout; неизвестное или устаревшее состояние запрещает действие. Чужая legacy-служба не считается собственной; worker-only режим не имитирует legacy restart.
+
+`scripts/Measure-Runtime090.ps1` reproduces three cold PowerShell launches and 300 fixture writes with/without an 8 KiB ×4 retention limit. Windows CI retains `runtime-benchmark.json` in the smoke artifact. This is a local synthetic baseline, not actual network load or recovery timing.

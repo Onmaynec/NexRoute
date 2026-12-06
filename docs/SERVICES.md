@@ -1,4 +1,4 @@
-# Service Matrix v2 — NexRoute 0.8.0
+# Service Matrix v2 — NexRoute 0.9.0
 
 Матрица задаёт фильтры 15 сервисных профилей. Flowseal `1.10.3` поставляет 22 upstream-стратегии, 21 из которых использует специализированные параметры strategy-refresh NexRoute.
 

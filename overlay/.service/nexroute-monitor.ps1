@@ -77,7 +77,7 @@ function Restart-NrMonitoredService {
             else { Start-Service -Name zapret -ErrorAction Stop }
         } else { Start-Service -Name zapret -ErrorAction Stop }
         $entry=[ordered]@{ timestampUtc=[DateTime]::UtcNow.ToString('o'); action='restart'; strategy=$strategy }
-        Add-Content -LiteralPath (Join-Path $script:NrHistoryDir 'restarts.jsonl') -Value ($entry | ConvertTo-Json -Compress) -Encoding UTF8
+        try { Write-NrBoundedJsonLine090 -Path (Join-Path $script:NrHistoryDir 'restarts.jsonl') -Line ($entry | ConvertTo-Json -Compress) } catch { Write-Warning 'Restart telemetry unavailable.' }
         Send-NrNotification -Title 'NexRoute' -Message 'The network service was restored automatically.' -Level Warning
         return $true
     } catch { Write-NrLog -Level ERROR -Message 'Automatic service repair failed' -Data @{ error=$_.Exception.Message }; return $false }
@@ -121,7 +121,7 @@ try {
             if (-not $probe.ok) { $totalFailures++ }
             $row=[ordered]@{ timestampUtc=[DateTime]::UtcNow.ToString('o'); serviceId=$id; name=$probe.name; ok=$probe.ok; latencyMs=$probe.latencyMs; consecutiveFailures=[int]$failures[$id]; strategy=Get-NrInstalledStrategy; network=$network; error=$probe.error }
             $rows.Add([pscustomobject]$row)
-            if ([bool]$script:NrState.statisticsEnabled) { Add-Content -LiteralPath (Join-Path $script:NrHistoryDir 'availability.jsonl') -Value ($row | ConvertTo-Json -Compress) -Encoding UTF8 }
+            if ([bool]$script:NrState.statisticsEnabled) { try { Write-NrBoundedJsonLine090 -Path (Join-Path $script:NrHistoryDir 'availability.jsonl') -Line ($row | ConvertTo-Json -Compress) } catch { Write-Warning 'Availability telemetry unavailable.' } }
         }
         $state=[ordered]@{ timestampUtc=[DateTime]::UtcNow.ToString('o'); running=Test-NrServiceRunning -Name zapret; strategy=Get-NrInstalledStrategy; network=$network; services=$rows.ToArray(); failedServices=$totalFailures }
         Save-NrMonitorState -Value $state

@@ -75,3 +75,9 @@ The final strategy-id rule makes exact ties deterministic and is called out in t
 ## History compatibility
 
 New runs use history schema 4 and ranking schema 1. The 0.7.1 measurement model is https-primary-071; previous history files are not modified. The CLI and native Dashboard understand the new fields, including `inconclusive` and winner explanations. Older history files remain readable through the legacy score display path; NexRoute does not rewrite old history into the new model.
+
+## 0.9.0: контролируемое расписание и неопределённость
+
+Активный classic Lab фиксирует цели перед тестом, выполняет пять раундов и циклически сдвигает порядок целей между раундами. Для eligibility обязательны ровно одно измеренное HTTPS-наблюдение на каждую цель/раунд и здоровые controls; DNS, TLS, ICMP, HLS, DPI range и throughput не подменяют HTTPS. В JSON сохраняются Wilson 95% на цель и суммарный critical, медиана/min/max успешных HTTPS-задержек. Интервалы описательные: зависимость наблюдений, сетевые изменения и разные цели не гарантируют статистическую независимость, интервалы не определяют score. Сравнение HTTPS не подтверждает voice/streaming. Локальный HMAC проверяется до и после теста; изменение или неизвестный контекст запрещает рекомендацию. При просмотре истории отображается предупреждение о stale evidence.
+
+Планы workers сохраняют timestamp и HMAC evidence; перед автоматическим переключением production winws host заново проверяет этот контекст. Старые планы без признака freshness не разрешают автоматический fallback; явный старт выбранной стратегии остаётся доступен.
