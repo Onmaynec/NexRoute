@@ -1,4 +1,5 @@
 using System;
+using NexRoute.Shared;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -51,7 +52,7 @@ namespace NexRoute.Dashboard
         {
             string history = Path.Combine(root, ".service", "history", "strategy-lab");
             string versionPath = Path.Combine(root, ".service", "version.txt");
-            bool ok = File.Exists(versionPath);
+            bool ok = File.Exists(versionPath) && RuntimeStatus.SelfTest();
             string version = ok ? File.ReadAllText(versionPath).Trim() : "unknown";
             int runCount = 0;
             int resultCount = 0;
@@ -104,10 +105,14 @@ namespace NexRoute.Dashboard
         private Button resetZoomButton;
         private readonly Timer statusTimer;
         private readonly ToolTip toolTip;
+        private readonly bool russian;
+        private int statusPending;
+        private string Tr(string en, string ru) { return russian ? ru : en; }
 
         internal DashboardForm(string rootPath)
         {
             root = Path.GetFullPath(rootPath);
+            russian = RuntimeStatus.IsRussian(root);
             historyStore = new StrategyHistoryStore(Path.Combine(root, ".service", "history", "strategy-lab"));
             settingsStore = new UiSettingsStore(Path.Combine(root, ".service", "ui-settings.json"));
             settings = settingsStore.Load();
@@ -130,11 +135,11 @@ namespace NexRoute.Dashboard
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
-            serviceValue = AddStatusCard(header, "SERVICE", 0);
-            runValue = AddStatusCard(header, "RUNS", 1);
-            bestValue = AddStatusCard(header, "BEST STRATEGY", 2);
-            updatedValue = AddStatusCard(header, "UPDATED", 3);
-            refreshButton = new Button { Text = "Refresh", Dock = DockStyle.Fill, Margin = new Padding(8, 12, 0, 12), FlatStyle = FlatStyle.Flat };
+            serviceValue = AddStatusCard(header, Tr("SERVICE", "СЛУЖБА"), 0);
+            runValue = AddStatusCard(header, Tr("RUNS", "ЗАПУСКИ"), 1);
+            bestValue = AddStatusCard(header, Tr("BEST HISTORICAL", "ЛУЧШАЯ (ИСТОРИЯ)"), 2);
+            updatedValue = AddStatusCard(header, Tr("UPDATED", "ОБНОВЛЕНО"), 3);
+            refreshButton = new Button { Text = Tr("Refresh", "Обновить"), Dock = DockStyle.Fill, Margin = new Padding(8, 12, 0, 12), FlatStyle = FlatStyle.Flat };
             refreshButton.Click += delegate { ReloadData(); };
             header.Controls.Add(refreshButton, 4, 0);
 
@@ -153,6 +158,7 @@ namespace NexRoute.Dashboard
             statusTimer.Start();
             toolTip = new ToolTip { AutoPopDelay = 10000, InitialDelay = 250, ReshowDelay = 100 };
 
+            Shown += delegate { UpdateServiceState(); };
             FormClosed += delegate { statusTimer.Dispose(); toolTip.Dispose(); };
             ApplyTheme();
             ReloadData();
@@ -179,23 +185,23 @@ namespace NexRoute.Dashboard
 
         private TabPage CreateOverviewPage()
         {
-            var page = new TabPage("Overview") { Padding = new Padding(12) };
+            var page = new TabPage(Tr("Overview", "Обзор")) { Padding = new Padding(12) };
             var rootPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
             rootPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             rootPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 7, 0, 5) };
-            toolbar.Controls.Add(new Label { Text = "Metric", AutoSize = true, Margin = new Padding(0, 7, 6, 0) });
+            toolbar.Controls.Add(new Label { Text = Tr("Metric", "Метрика"), AutoSize = true, Margin = new Padding(0, 7, 6, 0) });
             metricSelector = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
             metricSelector.Items.AddRange(new object[] { "Score", "Download Mbps", "Jitter ms", "Packet loss %", "HTTP latency ms" });
             metricSelector.SelectedIndex = 0;
             metricSelector.SelectedIndexChanged += delegate { RenderChart(); };
             toolbar.Controls.Add(metricSelector);
-            toolbar.Controls.Add(new Label { Text = "Strategy", AutoSize = true, Margin = new Padding(18, 7, 6, 0) });
+            toolbar.Controls.Add(new Label { Text = Tr("Strategy", "Стратегия"), AutoSize = true, Margin = new Padding(18, 7, 6, 0) });
             strategySelector = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
             strategySelector.SelectedIndexChanged += delegate { RenderChart(); };
             toolbar.Controls.Add(strategySelector);
-            resetZoomButton = new Button { Text = "Reset zoom", AutoSize = true, Margin = new Padding(18, 0, 0, 0), FlatStyle = FlatStyle.Flat };
+            resetZoomButton = new Button { Text = Tr("Reset zoom", "Сброс масштаба"), AutoSize = true, Margin = new Padding(18, 0, 0, 0), FlatStyle = FlatStyle.Flat };
             resetZoomButton.Click += delegate { ResetChartZoom(); };
             toolbar.Controls.Add(resetZoomButton);
 
@@ -224,7 +230,7 @@ namespace NexRoute.Dashboard
 
         private TabPage CreateHistoryPage()
         {
-            var page = new TabPage("History") { Padding = new Padding(12) };
+            var page = new TabPage(Tr("History", "История")) { Padding = new Padding(12) };
             grid = new DataGridView();
             grid.Dock = DockStyle.Fill;
             grid.ReadOnly = true;
@@ -238,7 +244,7 @@ namespace NexRoute.Dashboard
             grid.RowHeadersVisible = false;
             AddGridColumn("CreatedUtc", "Run", 105);
             AddGridColumn("Network", "Network", 100);
-            AddGridColumn("Strategy", "Strategy", 150);
+            AddGridColumn("Strategy", Tr("Strategy", "Стратегия"), 150);
             AddGridColumn("Score", "Score", 70, "N2");
             AddGridColumn("RankingState", "State", 85);
             AddGridColumn("CriticalAvailabilityPercent", "Critical %", 85, "N1");
@@ -265,7 +271,7 @@ namespace NexRoute.Dashboard
 
         private TabPage CreateSettingsPage()
         {
-            var page = new TabPage("Appearance") { Padding = new Padding(24) };
+            var page = new TabPage(Tr("Appearance", "Оформление")) { Padding = new Padding(24) };
             var layout = new TableLayoutPanel { Dock = DockStyle.Top, Height = 170, ColumnCount = 2, RowCount = 4 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 260));
@@ -273,7 +279,7 @@ namespace NexRoute.Dashboard
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            layout.Controls.Add(new Label { Text = "Theme", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+            layout.Controls.Add(new Label { Text = Tr("Theme", "Тема"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
             themeSelector = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
             themeSelector.Items.AddRange(new object[] { "System", "Light", "Dark" });
             themeSelector.SelectedItem = settings.Theme;
@@ -285,7 +291,7 @@ namespace NexRoute.Dashboard
                 ApplyTheme();
             };
             layout.Controls.Add(themeSelector, 1, 0);
-            layout.Controls.Add(new Label { Text = "Accent color", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 1);
+            layout.Controls.Add(new Label { Text = Tr("Accent color", "Цвет акцента"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 1);
             accentSelector = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
             accentSelector.Items.AddRange(ThemePalette.AccentNames.Cast<object>().ToArray());
             accentSelector.SelectedItem = settings.Accent;
@@ -297,9 +303,9 @@ namespace NexRoute.Dashboard
                 ApplyTheme();
             };
             layout.Controls.Add(accentSelector, 1, 1);
-            layout.Controls.Add(new Label { Text = "Chart controls", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 2);
-            layout.Controls.Add(new Label { Text = "Mouse wheel: zoom · Drag: select · Double-click: reset", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoSize = false }, 1, 2);
-            layout.Controls.Add(new Label { Text = "Data source", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 3);
+            layout.Controls.Add(new Label { Text = Tr("Chart controls", "Управление графиком"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 2);
+            layout.Controls.Add(new Label { Text = Tr("Mouse wheel: zoom · Drag: select · Double-click: reset", "Колесо: масштаб · Выделение: область · Двойной щелчок: сброс"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoSize = false }, 1, 2);
+            layout.Controls.Add(new Label { Text = Tr("Data source", "Источник данных"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 3);
             layout.Controls.Add(new Label { Text = Path.Combine(".service", "history", "strategy-lab"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true }, 1, 3);
             page.Controls.Add(layout);
             return page;
@@ -442,26 +448,28 @@ namespace NexRoute.Dashboard
 
         private void UpdateServiceState()
         {
-            string statePath = Path.Combine(root, ".service", "worker-state.json");
-            if (File.Exists(statePath))
+            if (!IsHandleCreated || IsDisposed || System.Threading.Interlocked.CompareExchange(ref statusPending, 1, 0) != 0) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
-                serviceValue.Text = "PER-SERVICE WORKERS";
-                serviceValue.ForeColor = ThemePalette.Accent(settings.Accent);
-                return;
-            }
-            try
-            {
-                using (var service = new System.ServiceProcess.ServiceController("zapret"))
+                var current = RuntimeStatus.Read(root);
+                try
                 {
-                    serviceValue.Text = service.Status.ToString().ToUpperInvariant();
-                    serviceValue.ForeColor = service.Status == System.ServiceProcess.ServiceControllerStatus.Running ? Color.FromArgb(46, 160, 67) : Color.FromArgb(210, 153, 34);
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        try
+                        {
+                            if (IsDisposed) return;
+                            string detail = RuntimeStatus.Describe(current, russian);
+                            serviceValue.Text = detail;
+                            serviceValue.AccessibleName = detail;
+                            toolTip.SetToolTip(serviceValue, detail);
+                            serviceValue.ForeColor = RuntimeStatus.Healthy(current) ? Color.FromArgb(46, 160, 67) : Color.FromArgb(210, 153, 34);
+                        }
+                        finally { System.Threading.Interlocked.Exchange(ref statusPending, 0); }
+                    });
                 }
-            }
-            catch
-            {
-                serviceValue.Text = "NOT INSTALLED";
-                serviceValue.ForeColor = Color.FromArgb(218, 54, 51);
-            }
+                catch { System.Threading.Interlocked.Exchange(ref statusPending, 0); }
+            });
         }
 
         private void ApplyTheme()

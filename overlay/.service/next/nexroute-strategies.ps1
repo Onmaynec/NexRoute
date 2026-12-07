@@ -301,7 +301,13 @@ function Get-NrProbeTargets {
 }
 
 function Stop-NrStrategyRuntime {
-    Invoke-NrOwnedServiceAction073 -Root $script:NrRoot -Action Stop
+    $lab=Get-Variable -Name NrLabSnapshot091 -Scope Script -ErrorAction SilentlyContinue
+    if ($lab -and $lab.Value) {
+        Invoke-NrRuntimeLock073 -Root $script:NrRoot -Action {
+            Assert-NrLabRuntimeUnchanged091 -Root $script:NrRoot -Snapshot $lab.Value
+            Invoke-NrOwnedServiceAction073 -Root $script:NrRoot -Action Stop
+        }
+    } else { Invoke-NrOwnedServiceAction073 -Root $script:NrRoot -Action Stop }
     Start-Sleep -Milliseconds 400
 }
 

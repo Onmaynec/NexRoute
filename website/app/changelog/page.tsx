@@ -13,6 +13,11 @@ export const metadata = createMetadata(
 
 const fallback = [
   {
+    version: "0.9.1",
+    date: "2026-12-07",
+    summary: "Performance & Stability: ускоренная JSONL-ротация, общий статус desktop, безопасный отказ Strategy Lab и измерения runtime.",
+  },
+  {
     version: "0.9.0",
     date: "2026-12-06",
     summary: "Quality & Observability: повторяемые HTTPS-измерения, ограниченная история, состав ZIP и актуальные metadata.",

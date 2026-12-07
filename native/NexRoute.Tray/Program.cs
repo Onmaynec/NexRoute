@@ -1,4 +1,5 @@
 using System;
+using NexRoute.Shared;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -92,12 +93,12 @@ namespace NexRoute.Tray
             {
                 version = File.ReadAllText(versionPath).Trim();
             }
-            string json = "{\"ok\":" + (missing.Length == 0 ? "true" : "false") +
+            string json = "{\"ok\":" + (missing.Length == 0 && RuntimeStatus.SelfTest() ? "true" : "false") +
                           ",\"root\":\"" + JsonEscape(root) + "\"" +
                           ",\"version\":\"" + JsonEscape(version) + "\"" +
                           ",\"missing\":[" + string.Join(",", missing.Select(delegate(string item) { return "\"" + JsonEscape(item) + "\""; }).ToArray()) + "]}";
             Console.WriteLine(json);
-            return missing.Length == 0 ? 0 : 2;
+            return missing.Length == 0 && RuntimeStatus.SelfTest() ? 0 : 2;
         }
 
         private static string JsonEscape(string value)
@@ -120,43 +121,34 @@ namespace NexRoute.Tray
         private RuntimeSnapshot snapshot;
         private int pending;
         private DateTime requestedUtc;
-        public sealed class RuntimeSnapshot
-        {
-            public string mode { get; set; }
-            public string legacyState { get; set; }
-            public int schemaVersion { get; set; }
-            public int workersTotal { get; set; }
-            public int workersRunning { get; set; }
-            public int workersUnhealthy { get; set; }
-            public bool canStart { get; set; }
-            public bool canStop { get; set; }
-            public bool canRestart { get; set; }
-        }
+        private readonly bool russian;
+        private string Tr(string en, string ru) { return russian ? ru : en; }
         private bool disposed;
 
         internal TrayApplicationContext(string rootPath)
         {
             root = Path.GetFullPath(rootPath);
+            russian = RuntimeStatus.IsRussian(root);
             var menu = new ContextMenuStrip();
-            statusItem = new ToolStripMenuItem("Service: checking...");
+            statusItem = new ToolStripMenuItem(Tr("Service: checking...", "Служба: проверка..."));
             statusItem.Enabled = false;
             menu.Items.Add(statusItem);
             menu.Items.Add(new ToolStripSeparator());
 
-            enableItem = new ToolStripMenuItem("Enable NexRoute", null, delegate { RequestServiceAction("Start"); });
-            disableItem = new ToolStripMenuItem("Disable NexRoute", null, delegate { RequestServiceAction("Stop"); });
-            restartItem = new ToolStripMenuItem("Restart NexRoute", null, delegate { RequestServiceAction("Restart"); });
+            enableItem = new ToolStripMenuItem(Tr("Enable NexRoute", "Включить NexRoute"), null, delegate { RequestServiceAction("Start"); });
+            disableItem = new ToolStripMenuItem(Tr("Disable NexRoute", "Выключить NexRoute"), null, delegate { RequestServiceAction("Stop"); });
+            restartItem = new ToolStripMenuItem(Tr("Restart NexRoute", "Перезапустить NexRoute"), null, delegate { RequestServiceAction("Restart"); });
             menu.Items.Add(enableItem);
             menu.Items.Add(disableItem);
             menu.Items.Add(restartItem);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripMenuItem("Open Dashboard", null, delegate { OpenDashboard(); }));
-            menu.Items.Add(new ToolStripMenuItem("Open Validation Report", null, delegate { OpenValidationReport(); }));
-            menu.Items.Add(new ToolStripMenuItem("Open Control Center", null, delegate { OpenControlCenter(); }));
-            menu.Items.Add(new ToolStripMenuItem("Check Update", null, delegate { OpenUpdater(); }));
-            menu.Items.Add(new ToolStripMenuItem("Open Logs", null, delegate { OpenLogs(); }));
+            menu.Items.Add(new ToolStripMenuItem(Tr("Open Dashboard", "Открыть панель"), null, delegate { OpenDashboard(); }));
+            menu.Items.Add(new ToolStripMenuItem(Tr("Open Validation Report", "Отчёт проверки"), null, delegate { OpenValidationReport(); }));
+            menu.Items.Add(new ToolStripMenuItem(Tr("Open Control Center", "Центр управления"), null, delegate { OpenControlCenter(); }));
+            menu.Items.Add(new ToolStripMenuItem(Tr("Check Update", "Проверить обновления"), null, delegate { OpenUpdater(); }));
+            menu.Items.Add(new ToolStripMenuItem(Tr("Open Logs", "Открыть журналы"), null, delegate { OpenLogs(); }));
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripMenuItem("Exit Tray", null, delegate { ExitTray(); }));
+            menu.Items.Add(new ToolStripMenuItem(Tr("Exit Tray", "Закрыть значок"), null, delegate { ExitTray(); }));
 
             notifyIcon = new NotifyIcon();
             notifyIcon.ContextMenuStrip = menu;
@@ -173,7 +165,7 @@ namespace NexRoute.Tray
             enableItem.Enabled = disableItem.Enabled = restartItem.Enabled = false;
             timer.Start();
             RefreshStatus(false);
-            ShowNotification("NexRoute", "Native tray controller started. Ctrl+Alt+N toggles the service.", ToolTipIcon.Info);
+            ShowNotification("NexRoute", Tr("Native tray controller started. Ctrl+Alt+N toggles the service.", "Значок запущен. Ctrl+Alt+N переключает службу."), ToolTipIcon.Info);
         }
 
         private Icon LoadIcon()
@@ -191,40 +183,12 @@ namespace NexRoute.Tray
         }
 
         // ServiceController alone cannot establish installation ownership.
-        private RuntimeSnapshot ReadRuntimeStatus()
-        {
-            try
-            {
-                string script = Path.Combine(root, ".service", "nexroute-runtime-action.ps1");
-                var start = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\" -Action Status");
-                start.WorkingDirectory = root;
-                start.UseShellExecute = false;
-                start.CreateNoWindow = true;
-                start.RedirectStandardOutput = true;
-                start.RedirectStandardError = true;
-                using (var child = Process.Start(start))
-                {
-                    var output = child.StandardOutput.ReadToEndAsync();
-                    var errors = child.StandardError.ReadToEndAsync();
-                    if (!child.WaitForExit(4500))
-                    {
-                        try { child.Kill(); } catch { }
-                        return null;
-                    }
-                    if (child.ExitCode != 0 || !output.Wait(500)) return null;
-                    var value = new JavaScriptSerializer().Deserialize<RuntimeSnapshot>(output.Result);
-                    return value != null && value.schemaVersion == 1 ? value : null;
-                }
-            }
-            catch { return null; }
-        }
-
         private void RefreshStatus(bool notifyChanges)
         {
             if (Interlocked.CompareExchange(ref pending, 1, 0) != 0) return;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                var current = ReadRuntimeStatus();
+                var current = RuntimeStatus.Read(root);
                 // Marshal back to the WinForms thread via the menu.
                 try
                 {
@@ -236,17 +200,15 @@ namespace NexRoute.Tray
                             snapshot = current;
                             requestedUtc = DateTime.UtcNow;
                             bool running = current != null && (current.workersRunning > 0 || current.legacyState == "running");
-                            string label = current == null ? "Runtime: UNKNOWN" :
-                                "Runtime: " + current.mode.ToUpperInvariant() + " | workers " + current.workersRunning + "/" + current.workersTotal +
-                                " | unhealthy " + current.workersUnhealthy + " | legacy " + current.legacyState;
+                            string label = Tr("Runtime: ", "Статус: ") + RuntimeStatus.Describe(current, russian);
                             statusItem.Text = label;
                             enableItem.Enabled = current != null && current.canStart;
                             disableItem.Enabled = current != null && current.canStop;
                             restartItem.Enabled = current != null && current.canRestart;
                             notifyIcon.Text = Truncate("NexRoute | " + label, 63);
-                            notifyIcon.Icon = running && current.workersUnhealthy == 0 ? SystemIcons.Shield : SystemIcons.Warning;
+                            notifyIcon.Icon = RuntimeStatus.Healthy(current) ? SystemIcons.Shield : SystemIcons.Warning;
                             if (notifyChanges && lastStatus != null && label != lastStatus)
-                                ShowNotification("NexRoute", "Service state changed: " + label, running ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                                ShowNotification("NexRoute", Tr("Service state changed: ", "Статус изменился: ") + label, running ? ToolTipIcon.Info : ToolTipIcon.Warning);
                             lastStatus = label;
                         }
                         finally { Interlocked.Exchange(ref pending, 0); }
@@ -276,11 +238,11 @@ namespace NexRoute.Tray
                     throw new ArgumentException("Unknown runtime action.");
                 if (snapshot == null || DateTime.UtcNow - requestedUtc > TimeSpan.FromSeconds(10) ||
                     (action == "Start" && !snapshot.canStart) || (action == "Stop" && !snapshot.canStop) || (action == "Restart" && !snapshot.canRestart))
-                    throw new InvalidOperationException("Runtime status unavailable or action not permitted.");
+                    throw new InvalidOperationException(Tr("Runtime status unavailable or action not permitted.", "Статус недоступен или действие запрещено."));
                 string script = Path.Combine(root, ".service", "nexroute-runtime-action.ps1");
                 if (!File.Exists(script)) throw new FileNotFoundException("Runtime action entrypoint is missing.", script);
                 var start = new ProcessStartInfo();
-                start.FileName = "powershell.exe";
+                start.FileName = RuntimeStatus.PowerShellPath;
                 start.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\" -Action " + action;
                 start.UseShellExecute = true;
                 start.Verb = "runas";

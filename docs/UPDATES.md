@@ -1,4 +1,4 @@
-# 🔄 Безопасные обновления NexRoute 0.9.0
+# 🔄 Безопасные обновления NexRoute 0.9.1
 
 NexRoute использует stable-only updater с checksum, portable artifact-attestation verification, in-place replacement с журналом восстановления, post-update health policy и automatic rollback.
 
