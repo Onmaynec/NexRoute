@@ -387,7 +387,7 @@ function Invoke-NrStrategyProbe065 {
 }
 
 function Save-NrStrategyLabRun065 {
-    param([object[]]$Ranked,[int]$RepeatCount,[string]$ContextFingerprint,[bool]$ContextConsistent=$true)
+    param([object[]]$Ranked,[int]$RepeatCount,[string]$ContextFingerprint,[bool]$ContextConsistent=$true,[string]$RestorationStatus='not-recorded')
     if (-not $PSBoundParameters.ContainsKey('ContextFingerprint')) { $ContextFingerprint=Get-NrLabContextToken080 -Create }
     $dir=Join-Path $script:NrHistoryDir 'strategy-lab'
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
@@ -401,6 +401,7 @@ function Save-NrStrategyLabRun065 {
         network='redacted'
         contextFingerprint=$ContextFingerprint
         contextConsistent=$ContextConsistent
+        restorationStatus=$RestorationStatus
         uncertaintyPolicy='Descriptive Wilson 95% interval assumes independent probes; correlation may widen actual uncertainty. Not used for ranking.'
         measurementSchedule='Fixed targets; rotated target order per round'
         repeatCount=$RepeatCount
@@ -463,6 +464,55 @@ function Show-NrStrategyLabResults065 {
     }
 }
 
+# Lab cannot restore independently managed workers, temporary runtime or an
+# arbitrary foreign service. Refuse before the first destructive action.
+function Get-NrLabRuntimeSnapshot091 {
+    param([Parameter(Mandatory)][string]$Root)
+    $workers=@(Get-NrWorkerStates -Root $Root | Where-Object { $_.status -ne 'stopped' })
+    if ($workers.Count -gt 0) { throw 'NR-LAB-ACTIVE-WORKERS' }
+    $services=@(Get-CimInstance Win32_Service -Filter "Name='zapret' OR Name LIKE 'NexRoute[_]%'" -ErrorAction Stop)
+    if ($services.Count -gt 1 -or ($services.Count -eq 1 -and $services[0].Name -ne 'zapret')) { throw 'NR-LAB-OTHER-RUNTIME' }
+    $service=if($services.Count -eq 1){$services[0]}else{$null}
+    if ($service -and -not (Test-NrOwnedServiceCommand073 -Root $Root -Command ([string]$service.PathName))) { throw 'NR-LAB-FOREIGN-SERVICE' }
+    if ($service -and $service.State -notin @('Running','Stopped')) { throw 'NR-LAB-TRANSITION' }
+    foreach($engine in @(Get-NrOwnedEngineProcesses073 -Root $Root)) {
+        if (-not $service -or $service.State -ne 'Running' -or [int]$engine.pid -ne [int]$service.ProcessId) { throw 'NR-LAB-OTHER-RUNTIME' }
+    }
+    return [pscustomobject]@{
+        exists=[bool]$service
+        wasRunning=($null -ne $service -and $service.State -eq 'Running')
+        command=$(if($service){[string]$service.PathName}else{''})
+    }
+}
+
+function Assert-NrLabRuntimeUnchanged091 {
+    param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)]$Snapshot)
+    # Do not stop a newly appeared worker/foreign service.
+    $workers=@(Get-NrWorkerStates -Root $Root | Where-Object { $_.status -ne 'stopped' })
+    if ($workers.Count -gt 0) { throw 'NR-LAB-ACTIVE-WORKERS' }
+    $services=@(Get-CimInstance Win32_Service -Filter "Name='zapret' OR Name LIKE 'NexRoute[_]%'" -ErrorAction Stop)
+    if ($services.Count -gt 1 -or ($services.Count -eq 1 -and $services[0].Name -ne 'zapret')) { throw 'NR-LAB-RESTORE-CHANGED' }
+    $service=if($services.Count -eq 1){$services[0]}else{$null}
+    if ([bool]$service -ne [bool]$Snapshot.exists -or ($service -and ([string]$service.PathName -cne [string]$Snapshot.command -or -not (Test-NrOwnedServiceCommand073 -Root $Root -Command ([string]$service.PathName))))) { throw 'NR-LAB-RESTORE-CHANGED' }
+}
+
+function Restore-NrLabRuntime091 {
+    param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)]$Snapshot)
+    Invoke-NrRuntimeLock073 -Root $Root -Action {
+    Assert-NrLabRuntimeUnchanged091 -Root $Root -Snapshot $Snapshot
+    # Temporary engines are stopped, but never reinstall a previously stopped
+    # service or replace its command. Restart only the previously running one.
+    Stop-NrStrategyRuntime
+    if ($Snapshot.wasRunning) { Invoke-NrOwnedServiceAction073 -Root $Root -Action Start }
+    if ($Snapshot.exists) {
+        $current=Get-NrOwnedService073 -Root $Root -RequireOwnership
+        $expected=if($Snapshot.wasRunning){'Running'}else{'Stopped'}
+        if (-not $current -or $current.State -ne $expected -or [string]$current.PathName -cne [string]$Snapshot.command) { throw 'NR-LAB-RESTORE-UNVERIFIED' }
+    }
+    return 'restored'
+    }
+}
+
 function Invoke-NrStrategyLab {
     $strategies=@(Get-NrStrategies)
     if ($strategies.Count -eq 0) { Show-NrMessage -Title (T 'strategyLab') -Message (T 'noStrategies') -Color Red; return }
@@ -491,41 +541,43 @@ function Invoke-NrStrategyLab {
         $chosen=@($strategies | Where-Object { $selected -contains $_.Name })
     }
 
-    $original=Get-NrInstalledStrategy
+    try { $snapshot=Get-NrLabRuntimeSnapshot091 -Root $script:NrRoot }
+    catch { Show-NrMessage -Title (T 'strategyLab') -Message ((T 'labUnsafeRuntime091')+' '+$_.Exception.Message) -Color Red; return }
+    $restorationStatus='not-restored'
     $candidates=New-Object 'System.Collections.Generic.List[object]'
     $repeatCount=5
     $targets=@(Get-NrLabControlTargets065)
     $contextBefore=Get-NrLabContextToken080 -Create
+    $script:NrLabSnapshot091=$snapshot
     try {
         for($i=0;$i -lt $chosen.Count;$i++) {
             try {
+                # A worker started since preflight must not be stopped by the Lab.
+                if (@(Get-NrWorkerStates -Root $script:NrRoot | Where-Object { $_.status -ne 'stopped' }).Count -gt 0) { throw 'NR-LAB-ACTIVE-WORKERS' }
                 $candidates.Add((Invoke-NrStrategyProbe065 -Strategy $chosen[$i] -RepeatCount $repeatCount -StrategyIndex ($i+1) -StrategyTotal $chosen.Count -Targets $targets))
             } catch {
                 $candidates.Add([pscustomobject]@{ strategy=$chosen[$i].Name; started=$false; observations=@(); diagnostics=@(); passedChecks=0; failedChecks=1; warningChecks=0; probeError=$_.Exception.Message })
                 Write-NrLog -Level ERROR -Message 'Strategy Lab probe failed' -Data @{ strategy=$chosen[$i].Name; errorType=$_.Exception.GetType().Name }
+                if ($_.Exception.Message -like 'NR-LAB-*') { break }
             }
         }
     } finally {
-        Stop-NrStrategyRuntime
-        if ($original -and $original -ne 'none') {
-            $restore=$strategies | Where-Object { $_.BaseName -eq $original -or $_.Name -eq ($original + '.bat') } | Select-Object -First 1
-            if ($restore) {
-                try {
-                    Install-NrStrategy -Strategy $restore -Silent
-                    Write-NrLog -Level INFO -Message 'Strategy Lab restored original strategy' -Data @{ strategy=$restore.Name }
-                } catch {
-                    Write-NrLog -Level WARN -Message 'Strategy Lab could not restore original strategy' -Data @{ strategy=$restore.Name; error=$_.Exception.Message }
-                }
-            }
-        }
+        try {
+            $restorationStatus=Restore-NrLabRuntime091 -Root $script:NrRoot -Snapshot $snapshot
+            Write-NrLog -Level INFO -Message 'Strategy Lab restored original runtime state'
+        } catch {
+            $restorationStatus='restore-failed'
+            Write-NrLog -Level ERROR -Message 'Strategy Lab could not verify runtime restoration' -Data @{error=$_.Exception.Message}
+        } finally { Remove-Variable -Name NrLabSnapshot091 -Scope Script -ErrorAction SilentlyContinue }
     }
 
     $contextAfter=Get-NrLabContextToken080
-    $contextConsistent=[bool]($contextBefore -and $contextBefore -ceq $contextAfter)
+    $contextConsistent=[bool]($restorationStatus -eq 'restored' -and $contextBefore -and $contextBefore -ceq $contextAfter)
     $ranked=@(Get-NrStrategyRanking064 -Candidates $candidates.ToArray() -ExpectedTargets $targets -ExpectedRepeatCount $repeatCount)
-    $paths=Save-NrStrategyLabRun065 -Ranked $ranked -RepeatCount $repeatCount -ContextFingerprint $(if($contextConsistent){$contextBefore}else{''}) -ContextConsistent $contextConsistent
+    $paths=Save-NrStrategyLabRun065 -Ranked $ranked -RepeatCount $repeatCount -ContextFingerprint $(if($contextConsistent){$contextBefore}else{''}) -ContextConsistent $contextConsistent -RestorationStatus $restorationStatus
     Show-NrStrategyLabResults065 -Ranked $ranked -RecommendationAllowed $contextConsistent
     Write-Host ''
+    if ($restorationStatus -ne 'restored') { Write-Host (T 'labRestoreFailed091') -ForegroundColor Red }
     Write-Host ('  JSON: ' + $paths.json) -ForegroundColor DarkGray
     Write-Host ('  CSV : ' + $paths.csv) -ForegroundColor DarkGray
     Wait-NrKey

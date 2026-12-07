@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeStableReleases, getLatestStableRelease } from "../lib/github.ts";
 
-const tag = "v0.9.0";
-const assets = ["NexRoute-0.9.0-win-x64.zip", "NexRoute-0.9.0-win-x64.zip.sha256", "NexRoute-0.9.0-validation.json", "NexRoute-0.9.0-validation.md"].map(name => ({
+const tag = "v0.9.1";
+const assets = ["NexRoute-0.9.1-win-x64.zip", "NexRoute-0.9.1-win-x64.zip.sha256", "NexRoute-0.9.1-validation.json", "NexRoute-0.9.1-validation.md"].map(name => ({
   name, size: 10, browser_download_url: `https://github.com/Onmaynec/NexRoute/releases/download/${tag}/${name}`,
 }));
 const release = { tag_name: tag, draft: false, prerelease: false, assets };
@@ -28,7 +28,7 @@ test("uses latest endpoint and fails closed on API errors", async () => {
       assert.match(url, /\/releases\/latest$/);
       return {ok:true, json:async()=>release};
     };
-    assert.equal((await getLatestStableRelease()).version, "0.9.0");
+    assert.equal((await getLatestStableRelease()).version, "0.9.1");
     globalThis.fetch = async () => ({ok:false});
     assert.equal(await getLatestStableRelease(), null);
     globalThis.fetch = async () => { throw Error("offline"); };

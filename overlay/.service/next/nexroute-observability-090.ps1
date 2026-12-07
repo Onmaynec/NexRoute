@@ -1,18 +1,34 @@
 Set-StrictMode -Version Latest
 
+# File-system APIs avoid repeated provider discovery and PowerShell object
+# construction. Never cache trust in a directory or leaf across appends.
+function Get-NrPathAttributes091 {
+    param([Parameter(Mandatory)][string]$Path)
+    try { return [IO.File]::GetAttributes($Path) }
+    catch [System.IO.FileNotFoundException] { return $null }
+    catch [System.IO.DirectoryNotFoundException] { return $null }
+}
+
 function Assert-NrRegularPath090 {
     param([Parameter(Mandatory)][string]$Path)
     $full=[IO.Path]::GetFullPath($Path)
     $candidate=$full
     while ($candidate) {
-        if (Test-Path -LiteralPath $candidate) {
-            if ((Get-Item -LiteralPath $candidate -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse path refused: $candidate" }
-        }
+        $attributes=Get-NrPathAttributes091 $candidate
+        if ($null -ne $attributes -and ($attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Reparse path refused: $candidate" }
         $parent=[IO.Path]::GetDirectoryName($candidate)
         if (-not $parent -or $parent -eq $candidate) { break }
         $candidate=$parent
     }
     return $full
+}
+
+function Get-NrRegularLogLength091 {
+    param([Parameter(Mandatory)][string]$Path)
+    $attributes=Get-NrPathAttributes091 $Path
+    if ($null -eq $attributes) { return -1L }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint -or $attributes -band [IO.FileAttributes]::Directory) { throw "Non-regular log path refused: $Path" }
+    return ([IO.FileInfo]::new($Path)).Length
 }
 
 function Invoke-NrDataLock090 {
@@ -38,20 +54,24 @@ function Write-NrBoundedJsonLine090 {
     param([Parameter(Mandatory)][string]$Path,[Parameter(Mandatory)][string]$Line,
         [ValidateRange(128,67108864)][long]$MaximumBytes=4194304,
         [ValidateRange(1,10)][int]$Rotations=3)
-    $path=Assert-NrRegularPath090 $Path
+    $path=[IO.Path]::GetFullPath($Path)
     if ($Line -match '[\r\n]') { throw 'JSONL record contains a raw newline.' }
     $encoding=[Text.UTF8Encoding]::new($false)
     $record=$Line+[Environment]::NewLine
     $length=$encoding.GetByteCount($record)
     if ($length -gt $MaximumBytes) { throw 'JSONL record exceeds local retention limit.' }
     Invoke-NrDataLock090 -Path $path -Action {
-        $null=Assert-NrRegularPath090 $path
-        for ($i=1;$i -le $Rotations;$i++) { $null=Assert-NrRegularPath090 ($path+'.'+$i) }
-        $parent=Split-Path -Parent $path
-        if (-not (Test-Path -LiteralPath $parent -PathType Container)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-        if ((Test-Path -LiteralPath $path -PathType Leaf) -and ((Get-Item -LiteralPath $path).Length+$length -gt $MaximumBytes)) {
-            # Migrate an oversized legacy stream to a bounded complete-line suffix.
-            if ((Get-Item -LiteralPath $path).Length -gt $MaximumBytes) {
+        # The directory chain is common to every rotation: validate it once
+        # under the same cross-process lock, then inspect every exact leaf.
+        $parent=[IO.Path]::GetDirectoryName($path)
+        $null=Assert-NrRegularPath090 $parent
+        $null=[IO.Directory]::CreateDirectory($parent)
+        $null=Assert-NrRegularPath090 $parent
+        $activeLength=Get-NrRegularLogLength091 $path
+        $rotationLengths=@(for ($i=1;$i -le $Rotations;$i++) { Get-NrRegularLogLength091 ($path+'.'+$i) })
+        if ($activeLength -ge 0 -and $activeLength+$length -gt $MaximumBytes) {
+            if ($activeLength -gt $MaximumBytes) {
+                # Read only a bounded suffix, and retain complete lines.
                 $stream=[IO.File]::OpenRead($path)
                 try {
                     $null=$stream.Seek(-$MaximumBytes,[IO.SeekOrigin]::End)
@@ -62,21 +82,28 @@ function Write-NrBoundedJsonLine090 {
                         if($n -eq 0){break};$read+=$n
                     }
                 } finally { $stream.Dispose() }
-                $first=[Array]::IndexOf($buffer,[byte]10)
-                $suffix=if($first -ge 0 -and $first -lt ($read-1)) { [byte[]]$buffer[($first+1)..($read-1)] } else { [byte[]]@() }
+                $first=[Array]::IndexOf([array]$buffer,[object][byte]10)
+                $last=if ($read -gt 0) { [Array]::LastIndexOf([array]$buffer,[object][byte]10,([int]$read-1)) } else { -1 }
+                $suffix=if($first -ge 0 -and $last -gt $first) { [byte[]]$buffer[($first+1)..$last] } else { [byte[]]@() }
+                $null=Get-NrRegularLogLength091 $path
                 [IO.File]::WriteAllBytes($path,[byte[]]$suffix)
             }
-            for ($i=$Rotations;$i -ge 2;$i--) {
-                    $previous=$path+'.'+($i-1); $next=$path+'.'+$i
-                    if (Test-Path -LiteralPath $previous -PathType Leaf) { Move-Item -LiteralPath $previous -Destination $next -Force -ErrorAction Stop }
+            for ($i=$Rotations;$i -ge 1;$i--) {
+                $previous=if($i -eq 1){$path}else{$path+'.'+($i-1)}
+                $next=$path+'.'+$i
+                if ((Get-NrRegularLogLength091 $previous) -ge 0) {
+                    if ((Get-NrRegularLogLength091 $next) -ge 0) { [IO.File]::Delete($next) }
+                    [IO.File]::Move($previous,$next)
                 }
-            Move-Item -LiteralPath $path -Destination ($path+'.1') -Force -ErrorAction Stop
+            }
         }
-        # Historical oversize rotations are outside the current budget.
         for ($i=1;$i -le $Rotations;$i++) {
             $rotated=$path+'.'+$i
-            if ((Test-Path -LiteralPath $rotated -PathType Leaf) -and (Get-Item -LiteralPath $rotated).Length -gt $MaximumBytes) { Remove-Item -LiteralPath $rotated -Force -ErrorAction Stop }
+            # Re-read after rotation; otherwise use the validated snapshot.
+            $bytes=if($activeLength -ge 0 -and $activeLength+$length -gt $MaximumBytes){Get-NrRegularLogLength091 $rotated}else{$rotationLengths[$i-1]}
+            if ($bytes -gt $MaximumBytes) { $null=Get-NrRegularLogLength091 $rotated; [IO.File]::Delete($rotated) }
         }
+        $null=Get-NrRegularLogLength091 $path
         [IO.File]::AppendAllText($path,$record,$encoding)
     }
 }
@@ -84,12 +111,12 @@ function Write-NrBoundedJsonLine090 {
 function Get-NrBoundedJsonLines090 {
     param([Parameter(Mandatory)][string]$Path,[ValidateRange(1,50000)][int]$Tail=5000,[ValidateRange(1,10)][int]$Rotations=3)
     $lines=New-Object 'System.Collections.Generic.List[string]'
-    $path=Assert-NrRegularPath090 $Path
+    $path=[IO.Path]::GetFullPath($Path)
     Invoke-NrDataLock090 -Path $path -Action {
+        $null=Assert-NrRegularPath090 ([IO.Path]::GetDirectoryName($path))
         for ($i=$Rotations;$i -ge 0;$i--) {
             $file=if($i -eq 0){$path}else{$path+'.'+$i}
-            $null=Assert-NrRegularPath090 $file
-            if (Test-Path -LiteralPath $file -PathType Leaf) {
+            if ((Get-NrRegularLogLength091 $file) -ge 0) {
                 foreach ($line in @(Get-Content -LiteralPath $file -Encoding UTF8 -Tail $Tail)) { $lines.Add([string]$line) }
             }
         }

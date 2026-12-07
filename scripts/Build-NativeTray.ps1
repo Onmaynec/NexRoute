@@ -32,7 +32,8 @@ function Invoke-NrNativeCompile {
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][string]$AssemblyName,
         [Parameter(Mandatory)][string[]]$References,
-        [switch]$AddTimerAlias
+        [switch]$AddTimerAlias,
+        [switch]$WithSharedRuntime
     )
     $executable=Join-Path $output ($AssemblyName+'.exe')
     Remove-Item -LiteralPath $executable -Force -ErrorAction SilentlyContinue
@@ -48,6 +49,7 @@ function Invoke-NrNativeCompile {
         foreach ($reference in $References) { $arguments.Add('/reference:'+$reference) }
         $arguments.Add('/out:'+$executable)
         $arguments.Add($temporary)
+        if ($WithSharedRuntime) { $arguments.Add((Join-Path (Split-Path -Parent $PSScriptRoot) "native/NexRoute.Shared/RuntimeStatus.cs")); $arguments.Add("/codepage:65001") }
         $outputLines=@(& $csc @($arguments.ToArray()) 2>&1)
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $executable -PathType Leaf)) {
             throw "$AssemblyName compilation failed:`n$($outputLines -join [Environment]::NewLine)"
@@ -67,14 +69,14 @@ function Invoke-NrNativeCompile {
 
 $tray=Invoke-NrNativeCompile -Source $source -AssemblyName 'NexRoute.Tray' -References @(
     'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.ServiceProcess.dll','System.Web.Extensions.dll'
-) -AddTimerAlias
+) -AddTimerAlias -WithSharedRuntime
 $notifier=Invoke-NrNativeCompile -Source $notifierSource -AssemblyName 'NexRoute.Notifier' -References @(
     'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll'
 )
 $dashboard=Invoke-NrNativeCompile -Source $dashboardSource -AssemblyName 'NexRoute.Dashboard' -References @(
     'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.ServiceProcess.dll',
     'System.Web.Extensions.dll','System.Windows.Forms.DataVisualization.dll'
-)
+) -WithSharedRuntime
 $validation=Invoke-NrNativeCompile -Source $validationSource -AssemblyName 'NexRoute.Validation' -References @(
     'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll'
 )

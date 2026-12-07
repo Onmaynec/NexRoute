@@ -42,7 +42,7 @@
     }
 
     It 'supports all configs or selected configs and restores the original strategy' {
-        foreach ($token in @('labRunAll','labRunSelected','Invoke-NrMultiSelect','Get-NrInstalledStrategy','Install-NrStrategy -Strategy $restore -Silent','Strategy Lab restored original strategy')) {
+        foreach ($token in @('labRunAll','labRunSelected','Invoke-NrMultiSelect','Get-NrLabRuntimeSnapshot091','Restore-NrLabRuntime091','Strategy Lab restored original runtime state')) {
             ($script:lab + $script:common) | Should -Match ([regex]::Escape($token))
         }
         $script:console | Should -Match ([regex]::Escape("'lab' { Invoke-NrStrategyLab }"))

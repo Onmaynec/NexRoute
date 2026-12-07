@@ -1,4 +1,4 @@
-# Сборка и публикация NexRoute 0.9.0 📦
+# Сборка и публикация NexRoute 0.9.1 📦
 
 ## Политика
 
@@ -6,7 +6,7 @@
 
 Release собирается заново из `main` и считается готовым только после прохождения automated acceptance gate. Hardware- и ISP-dependent возможности не превращаются в `passed` без реального evidence: они остаются `experimental` или `unsupported` в signed validation report.
 
-Критерии версии: [RELEASE_0.9.0_ACCEPTANCE.md](RELEASE_0.9.0_ACCEPTANCE.md).
+Критерии версии: [RELEASE_0.9.1_ACCEPTANCE.md](RELEASE_0.9.1_ACCEPTANCE.md).
 
 ## Каноническая версия
 
@@ -16,11 +16,11 @@ Release собирается заново из `main` и считается го
 .service/version.txt
 ```
 
-Для 0.9.0 это значение обязано совпадать с:
+Для 0.9.1 это значение обязано совпадать с:
 
 - `website/package.json`;
 - README и CHANGELOG;
-- release notes `v0.9.0.md`;
+- release notes `v0.9.1.md`;
 - smoke artifact names;
 - package `.service/version.txt`;
 - validation report `version`.
@@ -55,7 +55,7 @@ Release builder использует предварительно провере
 Запускайте команды из корня репозитория, а не из `overlay`. Для готового ZIP с нативными контроллерами используйте **Build-Package.ps1**. PowerShell 7 рекомендуется; Windows PowerShell 5.1 также проверяется в CI.
 
 ```bat
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Build-Package.ps1" -Version 0.9.0 -OutputDirectory ".\artifacts"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Build-Package.ps1" -Version 0.9.1 -OutputDirectory ".\artifacts"
 ```
 
 PowerShell-скрипты с не-ASCII символами должны сохраняться в UTF-8 с BOM. Без BOM Windows PowerShell 5.1 читает исходник в системной ANSI-кодировке, что может привести к ошибкам синтаксического анализа. Проверка `scripts/Test-PowerShellSourceEncoding.ps1` проверяет кодировку и синтаксис исходников.
@@ -64,7 +64,7 @@ PowerShell-скрипты с не-ASCII символами должны сохр
 
 ```powershell
 pwsh ./scripts/Build-Release.ps1 `
-  -Version 0.9.0 `
+  -Version 0.9.1 `
   -OutputDirectory ./artifacts `
   -UpstreamCachePath ./cache/zapret-discord-youtube-1.10.3.zip
 
@@ -91,7 +91,7 @@ Package build компилирует системным .NET Framework compiler:
 
 ```powershell
 pwsh ./scripts/Build-Release.ps1 `
-  -Version 0.9.0 `
+  -Version 0.9.1 `
   -OutputDirectory ./artifacts-offline `
   -UpstreamArchive ./cache/zapret-discord-youtube-1.10.3.zip
 
@@ -164,8 +164,8 @@ Patch report содержит ровно 24 target-а:
 После package verification workflow создаёт:
 
 ```text
-NexRoute-0.9.0-validation.json
-NexRoute-0.9.0-validation.md
+NexRoute-0.9.1-validation.json
+NexRoute-0.9.1-validation.md
 ```
 
 JSON schema v1 содержит:
@@ -184,10 +184,10 @@ Failed required check блокирует publication.
 Финальный Release содержит четыре связанных файла:
 
 ```text
-NexRoute-0.9.0-win-x64.zip
-NexRoute-0.9.0-win-x64.zip.sha256
-NexRoute-0.9.0-validation.json
-NexRoute-0.9.0-validation.md
+NexRoute-0.9.1-win-x64.zip
+NexRoute-0.9.1-win-x64.zip.sha256
+NexRoute-0.9.1-validation.json
+NexRoute-0.9.1-validation.md
 ```
 
 Все четыре subjects входят в одну GitHub artifact attestation. Workflow проверяет каждую attestation до `gh release create`.
@@ -228,7 +228,7 @@ Release workflow из `main` дополнительно:
 
 ## Release checklist ✅
 
-- [ ] repository version равен 0.9.0 во всех canonical surfaces
+- [ ] repository version равен 0.9.1 во всех canonical surfaces
 - [ ] PowerShell AST parsing проходит
 - [ ] все Pester acceptance tests проходят
 - [ ] website typecheck и build проходят
@@ -249,6 +249,11 @@ Release workflow из `main` дополнительно:
 
 Не заменяйте содержимое опубликованного asset без новой версии. При критической ошибке создайте patch release. Не обновляйте upstream lock автоматически: сначала проверьте причину изменения digest и содержимое archive.
 
-## 0.9.0: inventory и Pages
+## 0.9.1: inventory и Pages
 
 Финальный `Build-Package.ps1` формирует `.service/sbom.cdx.json` после всех изменений пакета и до упаковки. `Test-Package.ps1` проверяет точный набор и SHA-256 файлов после распаковки. Число release assets остаётся четыре. Pages получает событие успешного release workflow, собирает сайт с актуальным stable release, использует уникальное имя Pages artifact для каждой попытки. При неполном комплекте или недоступном API сайт предлагает официальный Releases вместо непроверенного прямого скачивания.
+
+
+## 0.9.1 — Performance benchmark
+
+`scripts/Measure-Runtime090.ps1` compares the exact archived 0.9.0 JSONL writer with the current writer: three alternating 300-record runs with equal byte limits on one runner, median elapsed time, CPU time, throughput and retained bytes. The smoke artifact includes `runtime-benchmark.json` with local synthetic worker start, restart after process exit and stop timings. This is not a real-network/WinDivert performance test.

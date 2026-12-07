@@ -1,4 +1,4 @@
-# Архитектура NexRoute 0.9.0 🏗️
+# Архитектура NexRoute 0.9.1 🏗️
 
 ## Принцип
 
@@ -309,3 +309,8 @@ JSONL журнала, strategy-switches и мониторинга огранич
 Tray использует JSON-контракт `nexroute-runtime-action.ps1 -Action Status`: режим, состояние legacy, running/total/unhealthy workers и допустимые операции. Нативный Tray запрашивает его асинхронно с timeout; неизвестное или устаревшее состояние запрещает действие. Чужая legacy-служба не считается собственной; worker-only режим не имитирует legacy restart.
 
 `scripts/Measure-Runtime090.ps1` reproduces three cold PowerShell launches and 300 fixture writes with/without an 8 KiB ×4 retention limit. Windows CI retains `runtime-benchmark.json` in the smoke artifact. This is a local synthetic baseline, not actual network load or recovery timing.
+
+
+## 0.9.1 — Performance & Stability
+
+Managed JSONL writers validate the common parent chain under the per-stream lock, validate every exact rotation leaf, and use .NET file operations. Path trust is never cached between writes. This is not a replacement for installation ACLs. The benchmark compares the exact 0.9.0 writer and the current writer on one host. The Dashboard and Tray compile the same RuntimeStatus.cs, query the installation-scoped status off the UI thread, and represent invalid/unknown status explicitly. Strategy Lab refuses unrecoverable worker setups and verifies the legacy service command/state before recommending results.

@@ -81,3 +81,8 @@ New runs use history schema 4 and ranking schema 1. The 0.7.1 measurement model 
 Активный classic Lab фиксирует цели перед тестом, выполняет пять раундов и циклически сдвигает порядок целей между раундами. Для eligibility обязательны ровно одно измеренное HTTPS-наблюдение на каждую цель/раунд и здоровые controls; DNS, TLS, ICMP, HLS, DPI range и throughput не подменяют HTTPS. В JSON сохраняются Wilson 95% на цель и суммарный critical, медиана/min/max успешных HTTPS-задержек. Интервалы описательные: зависимость наблюдений, сетевые изменения и разные цели не гарантируют статистическую независимость, интервалы не определяют score. Сравнение HTTPS не подтверждает voice/streaming. Локальный HMAC проверяется до и после теста; изменение или неизвестный контекст запрещает рекомендацию. При просмотре истории отображается предупреждение о stale evidence.
 
 Планы workers сохраняют timestamp и HMAC evidence; перед автоматическим переключением production winws host заново проверяет этот контекст. Старые планы без признака freshness не разрешают автоматический fallback; явный старт выбранной стратегии остаётся доступен.
+
+
+## 0.9.1 — Runtime restoration
+
+Lab refuses active, failed or unverified workers, foreign services, transitional or untracked runtime. Before stopping, the current worker and legacy configuration is rechecked under the runtime operation lock. The previous legacy service command is preserved; only a previously running service is restarted. A restoration failure is saved as `restorationStatus=restore-failed`, invalidates context and disables recommendations. An interrupted/power-loss run still needs a durable recovery journal; no such guarantee is claimed.
