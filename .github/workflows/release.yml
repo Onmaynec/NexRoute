@@ -185,6 +185,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Failed to verify build provenance for $subject" }
           }
 
+      - name: Verify file migration on the attested candidate ZIP
+        shell: pwsh
+        run: |
+          $report = ./scripts/Test-CandidateMigration.ps1 -ArtifactsDirectory ./artifacts
+          if ($report.status -ne 'passed' -or $report.toSha256 -ne $env:NEXROUTE_SHA256) { throw 'Release migration did not verify the signed package.' }
+          $report | ConvertTo-Json -Depth 6
+
       - name: Prove offline rebuild
         shell: pwsh
         run: |

@@ -61,7 +61,10 @@ function Write-NexRouteUtf8Json {
     $temporary=$Path+'.tmp-'+[guid]::NewGuid().ToString('N')
     try {
         [IO.File]::WriteAllText($temporary,$jsonText+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
-        Move-Item -LiteralPath $temporary -Destination $Path -Force
+        if ([IO.File]::Exists($Path)) {
+            if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) { throw 'Refusing to replace linked updater state.' }
+            [IO.File]::Replace($temporary,$Path,[NullString]::Value)
+        } else { [IO.File]::Move($temporary,$Path) }
     } finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
 }
 
@@ -316,7 +319,7 @@ function Get-NexRoutePackageRoot {
         throw "Downloaded package contains $($strategies.Count) strategies, but its patch report requires $expectedStrategyCount."
     }
 
-    if ($ExpectedVersion -in @('0.7.4','0.8.0','0.9.0','0.9.1','0.9.2')) {
+    if ([version]$ExpectedVersion -ge [version]'0.7.4') {
         if ($targetCount -ne 24) { throw 'This NexRoute version requires 24 upstream patch targets.' }
         . (Join-Path $PSScriptRoot 'next/nexroute-strategy-manifest.ps1')
         $manifest=Read-NrStrategyManifest -Path (Join-Path $packageRoot '.service/strategy-manifest.json') -PayloadRoot $packageRoot
@@ -324,10 +327,18 @@ function Get-NexRoutePackageRoot {
         $serviceManifest=Get-Content -LiteralPath (Join-Path $packageRoot '.service/services.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         if ([int]$serviceManifest.schemaVersion -ne 2 -or @($serviceManifest.services).Count -ne 15 -or @($serviceManifest.services.id | Sort-Object -Unique).Count -ne 15) { throw 'NexRoute service manifest is incomplete.' }
     }
-    if ($ExpectedVersion -in @('0.9.0','0.9.1','0.9.2')) {
+    if ([version]$ExpectedVersion -ge [version]'0.9.0') {
         foreach($relativePath in @('.service/sbom.cdx.json','.service/next/nexroute-observability-090.ps1')) {
             if (-not (Test-Path -LiteralPath (Join-Path $packageRoot $relativePath) -PathType Leaf)) { throw "Incomplete $ExpectedVersion package: $relativePath" }
         }
+        # Load from the installed updater, never from downloaded scripts.
+        # Recovery must still work if the last copy stopped before this file.
+        . (Join-Path $PSScriptRoot 'next/nexroute-package-inventory.ps1')
+        $null=Test-NrPackageInventory090 -Root $packageRoot -Version $ExpectedVersion
+    }
+    if ([version]$ExpectedVersion -ge [version]'0.9.3' -and
+        -not (Test-Path -LiteralPath (Join-Path $packageRoot '.service/next/nexroute-package-inventory.ps1') -PathType Leaf)) {
+        throw 'Downloaded package is missing the updater inventory verifier.'
     }
     return $packageRoot
 }
@@ -415,7 +426,7 @@ function Copy-NexRouteDirectoryContents {
 }
 
 function Copy-NexRoutePreservedState {
-    param([Parameter(Mandatory)][string]$Destination)
+    param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Destination)
     $preserved = @(
         '.service/language.txt',
         '.service/services-state.json',
@@ -427,6 +438,7 @@ function Copy-NexRoutePreservedState {
         '.service/ui-settings.json',
         '.service/network-profiles-v2.json',
         '.service/dot',
+        '.service/dns-backups',
         '.service/history',
         '.service/logs',
         '.service/profiles',
@@ -441,7 +453,7 @@ function Copy-NexRoutePreservedState {
         'lists/ipset-all.txt'
     )
     foreach ($relativePath in $preserved) {
-        $source = Join-Path $Root $relativePath
+        $source = Join-Path $SourceRoot $relativePath
         if (-not (Test-Path -LiteralPath $source)) { continue }
         $target = Join-Path $Destination $relativePath
         $targetParent = Split-Path -Parent $target
@@ -465,13 +477,12 @@ function Restore-NexRoutePreservedState {
     Copy-NexRouteDirectoryContents -Source $Source -Destination $Root
 }
 
-function Stop-NexRouteRuntime {
+function Save-NexRouteRuntimeSnapshot {
     if ($env:OS -ne 'Windows_NT') { return $false }
     $legacy=Get-NrOwnedService073 -Root $Root
     $workers=@(Get-NrWorkerStates -Root $Root | Where-Object { $_.status -eq 'running' })
     $active=@($workers | Where-Object { (Get-NrWorkerProcessIdentity -State $_).status -eq 'verified' })
     $script:NrRuntimeBefore073=[pscustomobject]@{legacyRunning=($null -ne $legacy -and $legacy.State -eq 'Running');workers=$active}
-    Stop-NrOwnedRuntime073 -Root $Root
     return ($script:NrRuntimeBefore073.legacyRunning -or $active.Count -gt 0)
 }
 
@@ -481,7 +492,7 @@ function Start-NexRouteRuntime {
     if ($script:NrRuntimeBefore073.legacyRunning) {
         $service=Get-NrOwnedService073 -Root $Root -RequireOwnership
         if (-not $service) { throw 'Previously running owned NexRoute service is missing.' }
-        Start-Service -Name zapret -ErrorAction Stop
+        if ($service.State -ne 'Running') { Start-Service -Name zapret -ErrorAction Stop }
         (Get-Service -Name zapret).WaitForStatus('Running',[TimeSpan]::FromSeconds(10))
     }
     foreach ($worker in @($script:NrRuntimeBefore073.workers)) {
@@ -537,11 +548,10 @@ function Assert-NrTreeNoReparse074 {
     }
 }
 
-function Restore-NexRouteExactBackup {
+function Assert-NexRouteBackupIntegrity {
     param([Parameter(Mandatory)][string]$Source)
     $record=Assert-NexRouteBackupOwnership -Path $Source
     Assert-NrTreeNoReparse074 -Path $Source
-    Assert-NrTreeNoReparse074 -Path $Root
     $actualFiles=@(Get-ChildItem -LiteralPath $Source -File -Recurse -Force)
     if ($actualFiles.Count -ne @($record.files).Count) { throw 'Backup file count mismatch.' }
     $expected=@{}
@@ -553,6 +563,16 @@ function Restore-NexRouteExactBackup {
         $relative=$file.FullName.Substring($Source.Length).TrimStart('\','/')
         if (-not $expected.ContainsKey($relative) -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $expected[$relative]) { throw 'Backup file integrity mismatch.' }
     }
+    $originalVersion=(Get-Content -LiteralPath (Join-Path $Source '.service/version.txt') -Raw -Encoding UTF8).Trim()
+    if ($originalVersion -ne $record.fromVersion) { throw 'Backup source version mismatch.' }
+    $null=ConvertTo-NexRouteVersion -Value $originalVersion
+    return $record
+}
+
+function Restore-NexRouteExactBackup {
+    param([Parameter(Mandatory)][string]$Source)
+    $null=Assert-NexRouteBackupIntegrity -Source $Source
+    Assert-NrTreeNoReparse074 -Path $Root
     function Restore-NrTree074 {
         param([string]$From,[string]$To)
         foreach ($item in @(Get-ChildItem -LiteralPath $To -Force)) {
@@ -642,6 +662,75 @@ function Test-NexRoutePostUpdateHealth {
     }
     return $true
 }
+# Both update and manual rollback persist the pre-stop state first. A crash
+# while stopping never warrants deleting or replacing the installation tree.
+function Start-NexRouteFileChange {
+    param([string]$JournalPath,[string]$Backup,[string]$FromVersion,[string]$ToVersion)
+    if (Test-Path -LiteralPath $JournalPath) { throw 'A pending update must be resolved first.' }
+    $wasRunning=Save-NexRouteRuntimeSnapshot
+    $journal=[ordered]@{
+        schemaVersion=1;installationId=$installationId;backupPath=$Backup
+        fromVersion=$FromVersion;toVersion=$ToVersion;wasRunning=$wasRunning
+        runtimeBefore=$script:NrRuntimeBefore073;phase='stopping'
+    }
+    Write-NexRouteUtf8Json -Path $JournalPath -Value $journal
+    try {
+        Stop-NrOwnedRuntime073 -Root $Root
+        $journal.phase='replacing'
+        Write-NexRouteUtf8Json -Path $JournalPath -Value $journal
+        return $wasRunning
+    } catch {
+        $reason=$_.Exception.Message
+        try {
+            $null=Start-NexRouteRuntime -WasRunning $wasRunning
+            Remove-Item -LiteralPath $JournalPath -Force -ErrorAction Stop
+        } catch { throw "Preparation failed: $reason. Runtime recovery is pending: $($_.Exception.Message)" }
+        throw "Update preparation failed before file replacement: $reason"
+    }
+}
+
+function Resume-NexRouteFileChange {
+    param([string]$JournalPath)
+    if ((Get-Item -LiteralPath $JournalPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Pending update journal is a reparse point.'
+    }
+    $journal=Get-Content -LiteralPath $JournalPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([int]$journal.schemaVersion -ne 1 -or [string]$journal.installationId -ne $installationId -or
+        $journal.wasRunning -isnot [bool]) { throw 'Pending update ownership or runtime state is invalid.' }
+    # Pre-0.9.3 journals were written only after stopping the runtime.
+    $phase=if ($journal.PSObject.Properties['phase']) { [string]$journal.phase } else { 'replacing' }
+    if ($phase -notin @('stopping','replacing')) { throw 'Unknown pending update phase.' }
+    $source=[IO.Path]::GetFullPath([string]$journal.backupPath)
+    $manifest=Assert-NexRouteBackupIntegrity -Source $source
+    if ($manifest.fromVersion -ne $journal.fromVersion -or $manifest.toVersion -ne $journal.toVersion) {
+        throw 'Pending update versions do not match the backup.'
+    }
+    $script:NrRuntimeBefore073=$journal.runtimeBefore
+    if ($journal.wasRunning) {
+        if (-not $journal.runtimeBefore -or $journal.runtimeBefore.legacyRunning -isnot [bool] -or
+            $journal.runtimeBefore.workers -isnot [array]) { throw 'Invalid pending runtime snapshot.' }
+        # A journal is not permission to execute a new command. Rehydrate
+        # only matching workers from their integrity-checked backup records.
+        $workers=@(foreach ($entry in $journal.runtimeBefore.workers) {
+            $id=ConvertTo-NrWorkerId -ServiceId $entry.serviceId
+            $saved=Get-Content -LiteralPath (Join-Path $source ".service/workers/$id.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($saved.serviceId -ne $id -or $saved.status -ne 'running' -or
+                $saved.executable -ine (Join-Path $Root 'bin/winws.exe') -or $entry.pid -ne $saved.pid -or
+                $entry.generation -ne $saved.generation) { throw 'Pending worker does not match the backup.' }
+            $saved
+        })
+        $script:NrRuntimeBefore073.workers=$workers
+    }
+    Assert-NrTreeNoReparse074 -Path $Root
+    if ($phase -eq 'replacing') {
+        Stop-NrOwnedRuntime073 -Root $Root
+        Restore-NexRouteExactBackup -Source $source
+    }
+    if ((Get-NexRouteCurrentVersion) -ne [string]$journal.fromVersion) { throw 'Interrupted update recovery version mismatch.' }
+    $null=Start-NexRouteRuntime -WasRunning $journal.wasRunning
+    Remove-Item -LiteralPath $JournalPath -Force -ErrorAction Stop
+}
+
 function Install-NexRouteVerifiedPackage {
     param(
         [Parameter(Mandatory)]$VerifiedPackage,
@@ -667,11 +756,10 @@ function Install-NexRouteVerifiedPackage {
 
     $preserveDirectory = Join-Path $workingRoot 'preserved'
     New-Item -ItemType Directory -Path $preserveDirectory -Force | Out-Null
-    Copy-NexRoutePreservedState -Destination $preserveDirectory
     $backupPath = New-NexRouteBackup -FromVersion $currentVersion -ToVersion $Release.Version
-    $wasRunning = Stop-NexRouteRuntime
+    Copy-NexRoutePreservedState -SourceRoot $backupPath -Destination $preserveDirectory
     $journalPath=Join-Path $backupRoot 'pending-update.json'
-    Write-NexRouteUtf8Json -Path $journalPath -Value ([ordered]@{schemaVersion=1;installationId=$installationId;backupPath=$backupPath;fromVersion=$currentVersion;toVersion=$Release.Version;wasRunning=$wasRunning;runtimeBefore=$script:NrRuntimeBefore073})
+    $wasRunning=Start-NexRouteFileChange -JournalPath $journalPath -Backup $backupPath -FromVersion $currentVersion -ToVersion $Release.Version
 
     try {
         Copy-NexRouteDirectoryContents -Source $VerifiedPackage.Root -Destination $Root
@@ -780,7 +868,7 @@ function Invoke-NexRouteRollbackCore073 {
         throw 'No NexRoute update backups are available.'
     }
 
-    Assert-NexRouteBackupOwnership -Path $backup[0].FullName | Out-Null
+    Assert-NexRouteBackupIntegrity -Source $backup[0].FullName | Out-Null
     $backupVersionPath = Join-Path $backup[0].FullName '.service\version.txt'
     if (-not (Test-Path -LiteralPath $backupVersionPath -PathType Leaf)) {
         throw 'The latest update backup is incomplete.'
@@ -789,9 +877,8 @@ function Invoke-NexRouteRollbackCore073 {
     [void](ConvertTo-NexRouteVersion -Value $backupVersion)
     $currentVersion = Get-NexRouteCurrentVersion
     $safetyPath = New-NexRouteBackup -FromVersion $currentVersion -ToVersion $backupVersion -Prefix 'rollback-safety'
-    $wasRunning = Stop-NexRouteRuntime
     $journalPath=Join-Path $backupRoot 'pending-update.json'
-    Write-NexRouteUtf8Json -Path $journalPath -Value ([ordered]@{schemaVersion=1;installationId=$installationId;backupPath=$safetyPath;fromVersion=$currentVersion;toVersion=$backupVersion;wasRunning=$wasRunning;runtimeBefore=$script:NrRuntimeBefore073})
+    $wasRunning=Start-NexRouteFileChange -JournalPath $journalPath -Backup $safetyPath -FromVersion $currentVersion -ToVersion $backupVersion
 
     try {
         Restore-NexRouteExactBackup -Source $backup[0].FullName
@@ -932,8 +1019,11 @@ try {
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { $mutexHash = ([BitConverter]::ToString($sha.ComputeHash($mutexSeed))).Replace('-', '').Substring(0, 24) }
     finally { $sha.Dispose() }
-    $mutex = New-Object System.Threading.Mutex($false, "NexRouteUpdater-$mutexHash")
-    $mutexAcquired = $mutex.WaitOne(0)
+    $mutexName="NexRouteUpdater-$mutexHash"
+    if ($env:OS -eq 'Windows_NT') { $mutexName='Global\'+$mutexName }
+    $mutex = New-Object System.Threading.Mutex($false, $mutexName)
+    try { $mutexAcquired = $mutex.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $mutexAcquired=$true }
     if (-not $mutexAcquired) {
         throw 'Another NexRoute update operation is already running.'
     }
@@ -942,15 +1032,7 @@ try {
     $pending=Join-Path $backupRoot 'pending-update.json'
     if (Test-Path -LiteralPath $pending -PathType Leaf) {
         Invoke-NrRuntimeLock073 -Root $Root -Action {
-            $journal=Get-Content -LiteralPath $pending -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ([int]$journal.schemaVersion -ne 1 -or [string]$journal.installationId -ne $installationId) { throw 'Pending update ownership is invalid.' }
-            Assert-NexRouteBackupOwnership -Path ([string]$journal.backupPath) | Out-Null
-            Stop-NrOwnedRuntime073 -Root $Root
-            Restore-NexRouteExactBackup -Source ([string]$journal.backupPath)
-            if ((Get-NexRouteCurrentVersion) -ne [string]$journal.fromVersion) { throw 'Interrupted update recovery version mismatch.' }
-            $script:NrRuntimeBefore073=$journal.runtimeBefore
-            Start-NexRouteRuntime -WasRunning ([bool]$journal.wasRunning) | Out-Null
-            Remove-Item -LiteralPath $pending -Force
+            Resume-NexRouteFileChange -JournalPath $pending
         }
     }
     $state=Read-NexRouteUpdateState
@@ -1021,6 +1103,7 @@ try {
     Write-NexRouteResult -Result $result
 } catch {
     try {
+        if (-not $mutexAcquired) { throw 'No lock to update failure state.' }
         $failureState = Read-NexRouteUpdateState
         $failureState.lastStatus = 'error'
         $failureState.lastMessage = $_.Exception.Message

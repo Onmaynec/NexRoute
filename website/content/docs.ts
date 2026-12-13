@@ -23,14 +23,14 @@ export const docsPages: Record<string, DocPage> = {
   "getting-started": {
     slug: "getting-started",
     title: "Быстрый старт",
-    description: "Проверка четырёх release assets, распаковка и первый запуск NexRoute 0.9.2.",
+    description: "Проверка четырёх release assets, распаковка и первый запуск NexRoute 0.9.3.",
     sourceUrl: `${repo}/README.md`,
     sections: [
       {
         id: "requirements",
         title: "Перед началом",
         paragraphs: [
-          "NexRoute 0.9.2 предназначен для Windows 10 x64 и Windows 11 x64. Терминальный интерфейс поддерживает Windows PowerShell 5.1, а нативные desktop-компоненты компилируются без NuGet-зависимостей.",
+          "NexRoute 0.9.3 предназначен для Windows 10 x64 и Windows 11 x64. Терминальный интерфейс поддерживает Windows PowerShell 5.1, а нативные desktop-компоненты компилируются без NuGet-зависимостей.",
         ],
         bullets: [
           "Права администратора для установки службы и управления WinDivert.",
@@ -403,6 +403,14 @@ export const docsPages: Record<string, DocPage> = {
         ],
       },
       {
+        id: "update-recovery",
+        title: "Если установка обновления прервалась",
+        paragraphs: [
+          "Сохраните папку NexRoute и соседнюю папку NexRoute-backups. Закройте приложение и запустите nexroute-update.cmd из исходной папки. Установщик проверит журнал и резервную копию перед восстановлением.",
+          "Если проверка не прошла, оставьте журнал и резервную копию на месте. Не переносите их между установками. Сохраните списки и настройки отдельно перед ручным восстановлением.",
+        ],
+      },
+      {
         id: "dns-recovery",
         title: "Если после смены DNS пропал доступ к сайтам",
         paragraphs: [
@@ -467,7 +475,7 @@ export const docsPages: Record<string, DocPage> = {
         id: "upstream",
         title: "Locked upstream",
         paragraphs: [
-          "Declarative upstream manifest закрепляет Flowseal repository, tag, asset, size, SHA-256 и required paths. Несовпадение останавливает build до применения 24 tracked patch targets. В NexRoute 0.9.2 отдельный локальный strategy-manifest.json описывает 21 специализированный профиль и связывается SHA-256 с отчётом сборки.",
+          "Declarative upstream manifest закрепляет Flowseal repository, tag, asset, size, SHA-256 и required paths. Несовпадение останавливает build до применения 24 tracked patch targets. В NexRoute 0.9.3 отдельный локальный strategy-manifest.json описывает 21 специализированный профиль и связывается SHA-256 с отчётом сборки.",
         ],
       },
       {
@@ -477,7 +485,7 @@ export const docsPages: Record<string, DocPage> = {
           language: "powershell",
           title: "Build-Release.ps1",
           value:
-            "pwsh ./scripts/Build-Release.ps1 `\n  -Version 0.9.2 `\n  -OutputDirectory ./artifacts `\n  -UpstreamCachePath ./cache/zapret-discord-youtube-1.10.3.zip",
+            "pwsh ./scripts/Build-Release.ps1 `\n  -Version 0.9.3 `\n  -OutputDirectory ./artifacts `\n  -UpstreamCachePath ./cache/zapret-discord-youtube-1.10.3.zip",
         },
       },
       {
@@ -487,7 +495,7 @@ export const docsPages: Record<string, DocPage> = {
           language: "powershell",
           title: "Build-Release.ps1",
           value:
-            "pwsh ./scripts/Build-Release.ps1 `\n  -Version 0.9.2 `\n  -OutputDirectory ./artifacts-offline `\n  -UpstreamArchive ./cache/zapret-discord-youtube-1.10.3.zip",
+            "pwsh ./scripts/Build-Release.ps1 `\n  -Version 0.9.3 `\n  -OutputDirectory ./artifacts-offline `\n  -UpstreamArchive ./cache/zapret-discord-youtube-1.10.3.zip",
         },
         note:
           "Offline package повторяет desktop, notification, viewer и provenance self-tests и обязан использовать тот же upstream digest.",
