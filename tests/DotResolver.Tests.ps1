@@ -113,7 +113,7 @@ Describe 'NexRoute 0.6.0 transactional DNS-over-TLS resolver' {
         } finally { Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
-    It 'restores previous DNS and stops the resolver when the direct probe fails' {
+    It 'leaves DNS untouched and stops the resolver when the direct probe fails' {
         $fixture=Join-Path ([IO.Path]::GetTempPath()) ('nexroute-dot-direct-fail-'+[guid]::NewGuid().ToString('N'))
         $script:events=New-Object 'System.Collections.Generic.List[string]'
         try {
@@ -128,7 +128,7 @@ Describe 'NexRoute 0.6.0 transactional DNS-over-TLS resolver' {
 
             $result.committed | Should -BeFalse
             $result.status | Should -Be 'rolled-back'
-            $script:events.ToArray() | Should -Be @('start','probe-direct','restore','stop')
+            $script:events.ToArray() | Should -Be @('start','probe-direct','stop')
             $result.message | Should -Match 'Previous DNS settings were restored'
             $record=Get-Content -LiteralPath (Join-Path $fixture '.service/dot/transaction.json') -Raw | ConvertFrom-Json
             $record.status | Should -Be 'rolled-back'

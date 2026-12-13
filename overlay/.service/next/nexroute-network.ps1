@@ -17,8 +17,8 @@ function Get-NrDnsProviders {
     )
 }
 
-function Set-NrDnsProvider {
-    param([Parameter(Mandatory)]$Provider,[Parameter(Mandatory)][object[]]$Adapters,[ValidateSet('system','plain','doh','dot')][string]$Encryption='plain')
+function Set-NrWindowsDnsAddresses {
+    param([Parameter(Mandatory)]$Provider,[Parameter(Mandatory)][object[]]$Adapters,[ValidateSet('system','plain','doh')][string]$Encryption='plain')
     foreach ($adapter in $Adapters) {
         $alias=[string]$adapter.Name
         if ($Provider.id -eq 'system') {
@@ -34,48 +34,11 @@ function Set-NrDnsProvider {
             }
             & netsh.exe dnsclient set global doh=yes dot=no | Out-Null
         }
-        elseif ($Encryption -eq 'dot') {
-            foreach ($address in $addresses) {
-                & netsh.exe dnsclient delete encryption server=$address protocol=dot 2>$null | Out-Null
-                & netsh.exe dnsclient add encryption server=$address dothost=$($Provider.dot) autoupgrade=yes udpfallback=no | Out-Null
-            }
-            & netsh.exe dnsclient set global dot=yes doh=no | Out-Null
-        }
         else {
             & netsh.exe dnsclient set global doh=no dot=no | Out-Null
         }
     }
     Clear-DnsClientCache -ErrorAction SilentlyContinue
-    $script:NrState.dnsProvider=[string]$Provider.id
-    $script:NrState.dnsEncryption=$Encryption
-    Save-NrState
-    Write-NrLog -Level INFO -Message 'DNS provider changed' -Data @{ provider=$Provider.id; encryption=$Encryption; adapters=@($Adapters | ForEach-Object { $_.Name }) }
-}
-
-function Show-NrDnsProviderMenu {
-    $providers=Get-NrDnsProviders
-    $providerItems=@($providers | ForEach-Object { New-NrMenuItem -Id $_.id -Label $_.name -Section (T 'dnsProvider') -Status $(if ($_.id -eq [string]$script:NrState.dnsProvider) { T 'current' } else { '' }) })
-    $providerId=Invoke-NrMenu -Title (T 'dnsProvider') -Items $providerItems -AllowEscape
-    if (-not $providerId) { return }
-    $provider=$providers | Where-Object { $_.id -eq $providerId } | Select-Object -First 1
-    $adapters=@(Get-NrActiveAdapters)
-    if ($adapters.Count -eq 0) { Show-NrMessage -Title (T 'dnsProvider') -Message 'No active adapters.' -Color Red; return }
-    $adapterItems=@($adapters | ForEach-Object { [pscustomobject]@{ Id=[string]$_.ifIndex; Label=[string]$_.Name; Status=[string]$_.LinkSpeed } })
-    $selected=Invoke-NrMultiSelect -Title (T 'adapters') -Items $adapterItems -SelectedIds @($adapterItems | ForEach-Object { $_.Id })
-    if ($null -eq $selected -or $selected.Count -eq 0) { return }
-    $chosen=@($adapters | Where-Object { $selected -contains [string]$_.ifIndex })
-    $encryption='system'
-    if ($provider.id -ne 'system') {
-        $encryptionItems=@(
-            New-NrMenuItem -Id 'plain' -Label 'Plain DNS' -Section (T 'dnsProvider')
-            New-NrMenuItem -Id 'doh' -Label (T 'doh') -Section (T 'dnsProvider')
-            New-NrMenuItem -Id 'dot' -Label (T 'dot') -Section (T 'dnsProvider') -Status (T 'experimental')
-        )
-        $encryption=Invoke-NrMenu -Title (T 'dnsProvider') -Items $encryptionItems -AllowEscape
-        if (-not $encryption) { return }
-    }
-    try { Set-NrDnsProvider -Provider $provider -Adapters $chosen -Encryption $encryption; Show-NrMessage -Title (T 'dnsProvider') -Message (T 'operationComplete') -Color Green }
-    catch { Show-NrMessage -Title (T 'operationFailed') -Message $_.Exception.Message -Color Red }
 }
 
 function Invoke-NrDnsDiagnostics {

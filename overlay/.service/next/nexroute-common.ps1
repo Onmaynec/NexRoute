@@ -35,6 +35,8 @@ $script:NrTranslations = @{
         beginner='BEGINNER'; advanced='ADVANCED'; dark='DARK'; light='LIGHT';
         save='Save'; edit='Edit'; export='Export'; import='Import'; reset='Reset'; repair='Repair';
         dnsDiagnostics='DNS diagnostics'; dnsProvider='Choose DNS provider'; doh='DNS-over-HTTPS'; dot='DNS-over-TLS';
+        dnsRollbackFailed='DNS recovery is incomplete. Check the adapter and resolver before retrying.'
+        dnsRolledBack='The DNS change failed. Previous settings were restored.'
         adapters='Network adapters'; networkProfiles='Network profiles'; provider='Internet provider';
         conflicts='VPN / antivirus / firewall conflicts'; resetNetwork='Reset Windows network stack';
         repairService='Repair damaged service'; integrity='User-list integrity'; diagnosticHealth='Health summary'; diagnosticZip='Create privacy-safe diagnostic ZIP';
@@ -82,6 +84,8 @@ $script:NrTranslations = @{
         beginner='ДЛЯ НАЧИНАЮЩИХ'; advanced='РАСШИРЕННЫЙ'; dark='ТЁМНАЯ'; light='СВЕТЛАЯ';
         save='Сохранить'; edit='Изменить'; export='Экспорт'; import='Импорт'; reset='Сброс'; repair='Восстановить';
         dnsDiagnostics='Диагностика DNS'; dnsProvider='Выбрать DNS-провайдера'; doh='DNS-over-HTTPS'; dot='DNS-over-TLS';
+        dnsRollbackFailed='DNS восстановлен не полностью. Проверьте адаптер и локальный резолвер перед повторной попыткой.'
+        dnsRolledBack='Сменить DNS не удалось. Предыдущие настройки восстановлены.'
         adapters='Сетевые адаптеры'; networkProfiles='Сетевые профили'; provider='Интернет-провайдер';
         conflicts='Конфликты VPN / антивируса / файрвола'; resetNetwork='Сброс сетевого стека Windows';
         repairService='Восстановление повреждённой службы'; integrity='Целостность пользовательских списков'; diagnosticHealth='Диагностика и рекомендации'; diagnosticZip='Создать безопасный диагностический ZIP';
@@ -200,6 +204,8 @@ function New-NrDefaultState {
         currentNetworkKey = $null
         dnsProvider = 'system'
         dnsEncryption = 'system'
+        dotResolverVersion = $null
+        dotSnapshotPath = $null
         lastDownloadedSha256 = $null
         lastAttestationStatus = 'not-checked'
         statisticsEnabled = $true

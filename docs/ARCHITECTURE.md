@@ -1,4 +1,4 @@
-# Архитектура NexRoute 0.9.1 🏗️
+# Архитектура NexRoute 0.9.2 🏗️
 
 ## Принцип
 
@@ -314,3 +314,7 @@ Tray использует JSON-контракт `nexroute-runtime-action.ps1 -Ac
 ## 0.9.1 — Performance & Stability
 
 Managed JSONL writers validate the common parent chain under the per-stream lock, validate every exact rotation leaf, and use .NET file operations. Path trust is never cached between writes. This is not a replacement for installation ACLs. The benchmark compares the exact 0.9.0 writer and the current writer on one host. The Dashboard and Tray compile the same RuntimeStatus.cs, query the installation-scoped status off the UI thread, and represent invalid/unknown status explicitly. Strategy Lab refuses unrecoverable worker setups and verifies the legacy service command/state before recommending results.
+
+## 0.9.2 — DNS Recovery & Task Isolation
+
+Консоль и монитор вызывают одну функцию `Set-NrDnsProvider`. Общий именованный mutex сериализует операции NexRoute на компьютере. Имя задачи DoT по-прежнему зависит от пути установки. Перед заменой проверяются единственное действие, путь, аргументы и рабочая папка. Планировщик получает новую команду после прямой и системной проверки. При ошибке каждый этап отката фиксирует отдельный результат. [Сценарии отказа и ручное восстановление](DNS_RECOVERY.md).

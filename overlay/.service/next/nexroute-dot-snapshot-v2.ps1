@@ -19,6 +19,9 @@ function Get-NrDnsAdapterSnapshot {
             if ($current.Count -ne 1) { throw 'Cannot determine unique DNS adapter identity.' }
             $current=$current[0]
             $guid=([guid]$current.InterfaceGuid).ToString('B')
+            if ($adapter.PSObject.Properties['InterfaceGuid'] -and [guid]$adapter.InterfaceGuid -ne [guid]$guid) {
+                throw 'DNS adapter identity changed before snapshot.'
+            }
         } elseif ($adapter.PSObject.Properties['InterfaceGuid']) { $guid=([guid]$adapter.InterfaceGuid).ToString('B') }
         foreach ($family in @('IPv4','IPv6')) {
             if ($AddressReader) { $entries=@(& $AddressReader $index $family) }
@@ -53,6 +56,20 @@ function Restore-NrDnsAdapterSnapshot {
         [scriptblock]$CacheFlusher,
         [scriptblock]$FamilySetter
     )
+    if (-not $AddressSetter) {
+        foreach ($entry in $Snapshot) {
+            $families=@($entry.families)
+            if ($families.Count -ne 2 -or $families.addressFamily -notcontains 'IPv4' -or $families.addressFamily -notcontains 'IPv6') {
+                throw 'DNS snapshot must contain one IPv4 and one IPv6 entry per adapter.'
+            }
+            foreach ($family in $families) {
+                if ($family.mode -notin @('static','automatic') -or
+                    ($family.mode -eq 'static' -and -not @($family.serverAddresses | Where-Object { $_ }).Count)) {
+                    throw 'DNS snapshot is incomplete.'
+                }
+            }
+        }
+    }
     # Validate all adapter identities before changing any adapter.
     if (-not $AddressSetter -and -not $FamilySetter) {
         foreach ($entry in $Snapshot) {
@@ -61,9 +78,9 @@ function Restore-NrDnsAdapterSnapshot {
             if ($current.Count -ne 1) { throw 'Cannot determine unique DNS adapter identity.' }
             $current=$current[0]
             if ([guid]$current.InterfaceGuid -ne [guid]$entry.interfaceGuid) { throw 'DNS adapter identity has changed; refusing restore.' }
-            if (@($entry.families).Count -ne 2 -or @($entry.families | Where-Object { $_.mode -notin @('static','automatic') }).Count -gt 0) { throw 'DNS snapshot is incomplete.' }
         }
     }
+    $failures=New-Object 'System.Collections.Generic.List[string]'
     foreach ($entry in $Snapshot) {
         if ($AddressSetter) {
             $addresses=[string[]]@($entry.serverAddresses | Where-Object { $_ })
@@ -71,14 +88,20 @@ function Restore-NrDnsAdapterSnapshot {
             continue
         }
         foreach ($family in @($entry.families)) {
-            $addresses=[string[]]@($family.serverAddresses | Where-Object { $_ })
-            $reset=$family.mode -eq 'automatic'
-            if ($FamilySetter) { & $FamilySetter $entry.interfaceIndex $family.addressFamily $addresses $reset; continue }
-            $target=Get-DnsClientServerAddress -InterfaceIndex ([int]$entry.interfaceIndex) -AddressFamily $family.addressFamily -ErrorAction Stop
-            if ($reset) { Set-DnsClientServerAddress -InputObject $target -ResetServerAddresses -ErrorAction Stop }
-            else { Set-DnsClientServerAddress -InputObject $target -ServerAddresses $addresses -ErrorAction Stop }
+            try {
+                $addresses=[string[]]@($family.serverAddresses | Where-Object { $_ })
+                $reset=$family.mode -eq 'automatic'
+                if ($FamilySetter) { & $FamilySetter $entry.interfaceIndex $family.addressFamily $addresses $reset; continue }
+                $targets=@(Get-DnsClientServerAddress -InterfaceIndex ([int]$entry.interfaceIndex) -AddressFamily $family.addressFamily -ErrorAction Stop)
+                if ($targets.Count -ne 1) { throw 'Cannot determine a unique DNS target.' }
+                if ($reset) { Set-DnsClientServerAddress -InputObject $targets[0] -ResetServerAddresses -ErrorAction Stop }
+                else { Set-DnsClientServerAddress -InputObject $targets[0] -ServerAddresses $addresses -ErrorAction Stop }
+            } catch {
+                $failures.Add("Adapter $($entry.interfaceIndex) / $($family.addressFamily): $($_.Exception.Message)")
+            }
         }
     }
     if ($CacheFlusher) { & $CacheFlusher }
     else { Clear-DnsClientCache -ErrorAction SilentlyContinue }
+    if ($failures.Count) { throw ($failures -join ' / ') }
 }

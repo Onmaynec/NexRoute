@@ -13,6 +13,11 @@ export const metadata = createMetadata(
 
 const fallback = [
   {
+    version: "0.9.2",
+    date: "2026-12-13",
+    summary: "Восстановление DNS при сбоях, проверка задач автозапуска и раздельный отчёт об откате.",
+  },
+  {
     version: "0.9.1",
     date: "2026-12-07",
     summary: "Performance & Stability: ускоренная JSONL-ротация, общий статус desktop, безопасный отказ Strategy Lab и измерения runtime.",
