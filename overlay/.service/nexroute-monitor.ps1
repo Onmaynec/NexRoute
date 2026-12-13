@@ -8,6 +8,10 @@ $next=Join-Path $PSScriptRoot 'next'
 . (Join-Path $next 'nexroute-common.ps1')
 . (Join-Path $next 'nexroute-strategies.ps1')
 . (Join-Path $next 'nexroute-network.ps1')
+. (Join-Path $next 'nexroute-portable-verifier.ps1')
+. (Join-Path $next 'nexroute-dot-bootstrap.ps1')
+. (Join-Path $next 'nexroute-dot.ps1')
+. (Join-Path $next 'nexroute-dot-snapshot-v2.ps1')
 Initialize-NrEnvironment -RootPath $Root
 
 $seed=[Text.Encoding]::UTF8.GetBytes($script:NrRoot.ToLowerInvariant())

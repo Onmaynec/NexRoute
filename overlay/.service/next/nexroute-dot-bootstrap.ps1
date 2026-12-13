@@ -1,6 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
-if (-not (Get-Variable -Name NrLegacySetDnsProvider -Scope Script -ErrorAction SilentlyContinue)) {
-    $script:NrLegacySetDnsProvider=$null
+# Standalone DNS tests and the console use the same path validation.
+if (-not (Get-Command Assert-NrRegularPath090 -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'nexroute-observability-090.ps1')
 }
